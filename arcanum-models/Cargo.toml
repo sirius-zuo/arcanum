@@ -19,5 +19,6 @@ hex          = "0.4"
 futures      = "0.3"
 
 [dev-dependencies]
+toml = "0.8"
 mockito = "1"
 tokio   = { workspace = true }

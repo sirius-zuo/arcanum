@@ -472,8 +472,26 @@ impl VerifyService {
             }
             Err("stream ended before completion".to_string())
         };
+        use tracing::Instrument;
+        let span = tracing::info_span!(
+            "model_call",
+            role = "judge",
+            alias = name,
+            provider = entry.generator.provider(),
+            model = entry.generator.model(),
+            outcome = tracing::field::Empty
+        );
         let timeout = Duration::from_secs(self.config.judge_timeout_secs);
-        match tokio::time::timeout(timeout, drained).await {
+        let result = tokio::time::timeout(timeout, drained.instrument(span.clone())).await;
+        span.record(
+            "outcome",
+            if matches!(&result, Ok(Ok(_))) {
+                "ok"
+            } else {
+                "error"
+            },
+        );
+        match result {
             Err(_) => {
                 entry.breaker.record_failure();
                 metrics::counter!("arcanum_verify_judge_calls_total", "result" => "timeout")

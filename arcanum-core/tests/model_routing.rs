@@ -48,3 +48,20 @@ judge = "missing"
     let error = routing.select(None, None).unwrap_err().to_string();
     assert!(error.contains("hosted") && error.contains("judge"));
 }
+
+#[test]
+fn rejects_superseded_settings_when_a_profile_is_present() {
+    for section in [
+        "[embedding]\nmodel_id = \"old\"",
+        "[enrichment]\nentity_extraction_provider = \"old\"",
+        "[generate]\ndefault_generator = \"old\"",
+        "[generate.generators.old]\nmodel = \"old\"",
+        "[verify]\njudge = \"old\"",
+        "[atlas]\ndefault_model_profile = \"old\"",
+    ] {
+        let doc = format!(
+            "{section}\n[model_routing]\ndefault_profile = \"new\"\n[model_routing.profiles.new]"
+        );
+        assert!(toml::from_str::<ArcanumConfig>(&doc).is_err(), "{section}");
+    }
+}

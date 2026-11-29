@@ -6,6 +6,7 @@ use tracing::instrument;
 
 pub struct AnthropicProvider {
     api_key: String,
+    base_url: String,
     pub model: String,
     client: reqwest::Client,
 }
@@ -14,9 +15,14 @@ impl AnthropicProvider {
     pub fn new(api_key: &str, model: &str) -> Self {
         Self {
             api_key: api_key.to_string(),
+            base_url: "https://api.anthropic.com/v1".into(),
             model: model.to_string(),
             client: reqwest::Client::new(),
         }
+    }
+    pub(crate) fn at_endpoint(mut self, url: &str) -> Self {
+        self.base_url = url.to_owned();
+        self
     }
 }
 
@@ -51,7 +57,7 @@ impl TextEnricher for AnthropicProvider {
         let prompt = crate::ollama::build_prompt_for_enricher(&request);
         let result = self
             .client
-            .post("https://api.anthropic.com/v1/messages")
+            .post(format!("{}/messages", self.base_url))
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")

@@ -42,7 +42,7 @@ impl EmbeddingCache {
         format!("embed:{}:{}:{}", Self::text_hash(text), model_id, dimension)
     }
 
-    #[instrument(skip(self), fields(cache_hit), err)]
+    #[instrument(skip(self, text), fields(cache_hit), err)]
     pub async fn get(&self, text: &str) -> Result<Option<Vector>> {
         let start = std::time::Instant::now();
         let key = Self::cache_key(text, &self.model_id, self.dimension);
@@ -59,6 +59,7 @@ impl EmbeddingCache {
                 Ok(Some(Vector(floats)))
             }
         };
+        let result = result.map(|v| v.filter(|v| v.0.len() == self.dimension));
         let hit = result.as_ref().is_ok_and(|v| v.is_some());
         metrics::counter!("arcanum_cache_ops_total", "op" => "embed_get", "result" => if hit { "hit" } else { "miss" }).increment(1);
         metrics::histogram!("arcanum_model_call_duration_seconds", "provider" => "redis", "operation" => "embed_cache_get").record(start.elapsed().as_secs_f64());
@@ -66,7 +67,7 @@ impl EmbeddingCache {
         result
     }
 
-    #[instrument(skip(self, vector), err)]
+    #[instrument(skip(self, text, vector), err)]
     pub async fn set(&self, text: &str, vector: Vector) -> Result<()> {
         let start = std::time::Instant::now();
         let key = Self::cache_key(text, &self.model_id, self.dimension);
@@ -86,7 +87,12 @@ impl EmbeddingCache {
 
     pub async fn record_source_association(&self, source_uri: &str, text: &str) -> Result<()> {
         let text_hash = Self::text_hash(text);
-        let src_key = format!("embed_src:{}", source_uri);
+        let src_key = format!(
+            "embed_src:{}:{}:{}",
+            self.model_id,
+            self.dimension,
+            Self::text_hash(source_uri)
+        );
         let mut conn = self.client.lock().await;
         let _: () = conn
             .sadd(&src_key, &text_hash)
@@ -99,7 +105,12 @@ impl EmbeddingCache {
 #[async_trait]
 impl CacheInvalidator for EmbeddingCache {
     async fn invalidate_document(&self, source_uri: &str, _collection_id: &CollectionId) {
-        let src_key = format!("embed_src:{}", source_uri);
+        let src_key = format!(
+            "embed_src:{}:{}:{}",
+            self.model_id,
+            self.dimension,
+            Self::text_hash(source_uri)
+        );
         let mut conn = self.client.lock().await;
         let hashes: Vec<String> = conn.smembers(&src_key).await.unwrap_or_default();
         for hash in &hashes {
@@ -149,9 +160,11 @@ impl Embedder for CachingEmbedder {
         if !miss_idx.is_empty() {
             let miss_texts: Vec<String> = miss_idx.iter().map(|&i| texts[i].clone()).collect();
             let vectors = self.inner.embed(miss_texts).await?;
-            if vectors.len() != miss_idx.len() {
+            if vectors.len() != miss_idx.len()
+                || vectors.iter().any(|v| v.0.len() != self.dimension())
+            {
                 return Err(ArcanumError::Embedding(format!(
-                    "inner embedder returned {} vectors for {} texts",
+                    "inner embedder returned {} vectors for {} texts or an incorrect vector dimension",
                     vectors.len(),
                     miss_idx.len()
                 )));

@@ -3,6 +3,9 @@ use crate::{
     auth::AuthMiddleware,
     event_bus::EventBus,
     ingestion_deps_resolver::resolve_chunkers,
+    model_routing::{
+        EmbeddingIdentity, ModelRoute, ResolvedModels, RoutedEnricher, RoutedGenerator,
+    },
     rate_limit::RateLimiter,
     services::{
         admin::AdminService,
@@ -19,7 +22,8 @@ use crate::{
 };
 use arcanum_context::{ConversationRewriter, EnricherRewriter};
 use arcanum_core::{
-    config::{ArcanumConfig, GeneratorProtocol, MetadataBackend, OrchestrationMode as CfgMode},
+    config::{ArcanumConfig, MetadataBackend, OrchestrationMode as CfgMode},
+    model_routing::{enrichment_intent, RerankerBinding},
     traits::{
         ApproxCl100kCounter, CacheInvalidationBroadcaster, ChunkMetadataStore,
         DocumentVersionStore, Embedder, EvidenceResolver, GcWorker, Generator, GraphStore,
@@ -27,7 +31,7 @@ use arcanum_core::{
         Preprocessor, Reranker, SecretStore, SnapshotStore, TextEnricher, TokenCounter, TreeStore,
         VectorStore,
     },
-    types::{EnrichIntent, RetrievalStrategy},
+    types::RetrievalStrategy,
     ArcanumError, Result,
 };
 use arcanum_evidence::{DefaultEvidenceResolver, PostgresGcWorker};
@@ -50,6 +54,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 pub struct ArcanumEngine {
     pub config: ArcanumConfig,
+    models: ResolvedModels,
     pub ingestion: Arc<IngestionService>,
     pub retrieval: Arc<RetrievalService>,
     /// Context assembly; present only when a `ChunkMetadataStore` is configured.
@@ -92,6 +97,10 @@ impl std::fmt::Debug for ArcanumEngine {
 }
 
 impl ArcanumEngine {
+    pub fn models(&self) -> &ResolvedModels {
+        &self.models
+    }
+
     pub fn builder() -> ArcanumEngineBuilder {
         ArcanumEngineBuilder::default()
     }
@@ -158,6 +167,8 @@ fn compose_embedder(
 #[derive(Default)]
 pub struct ArcanumEngineBuilder {
     config: ArcanumConfig,
+    selected_profile: Option<String>,
+    prepared: Option<ResolvedModels>,
     auth_secret: Option<String>,
     vector_store: Option<Arc<dyn VectorStore>>,
     embedder: Option<Arc<dyn Embedder>>,
@@ -179,11 +190,57 @@ pub struct ArcanumEngineBuilder {
     query_transformer: Option<Arc<dyn QueryTransformer>>,
     reranker: Option<Arc<dyn Reranker>>,
     dedup_threshold: Option<f32>,
-    additional_embedders: Vec<Arc<dyn Embedder>>,
+    additional_embedders: Vec<(Arc<dyn Embedder>, EmbeddingIdentity)>,
+    embedding_identity: Option<EmbeddingIdentity>,
     token_counter: Option<Arc<dyn TokenCounter>>,
     conversation_rewriter: Option<Arc<dyn ConversationRewriter>>,
     generators: Vec<(String, Arc<dyn Generator>, u32)>,
 }
+
+/// An engine builder whose model routes have passed preflight. Hosts can attach
+/// storage here without accidentally replacing already-resolved model settings.
+pub struct PreparedEngineBuilder(ArcanumEngineBuilder);
+
+impl PreparedEngineBuilder {
+    pub fn models(&self) -> &ResolvedModels {
+        self.0.prepared.as_ref().expect("models prepared")
+    }
+
+    pub async fn build(self) -> Result<Arc<ArcanumEngine>> {
+        self.0.build_prepared().await
+    }
+
+    pub fn register_preprocessor(
+        self,
+        name: impl Into<String>,
+        preprocessor: Arc<dyn Preprocessor>,
+    ) -> Self {
+        Self(self.0.register_preprocessor(name, preprocessor))
+    }
+}
+
+macro_rules! prepared_store {
+    ($($name:ident($argument:ty)),* $(,)?) => {
+        impl PreparedEngineBuilder {
+            $(pub fn $name(self, value: $argument) -> Self {
+                Self(self.0.$name(value))
+            })*
+        }
+    };
+}
+
+prepared_store!(
+    vector_store(Arc<dyn VectorStore>),
+    graph_store(Arc<dyn GraphStore>),
+    tree_store(Arc<dyn TreeStore>),
+    version_store(Arc<dyn DocumentVersionStore>),
+    chunk_metadata_store(Arc<dyn ChunkMetadataStore>),
+    snapshot_store(Arc<dyn SnapshotStore>),
+    payload_store(Arc<dyn OperationPayloadStore>),
+    operation_store(Arc<dyn OperationStore>),
+    bm25_index(Arc<Bm25Index>),
+    evidence(Arc<dyn EvidenceResolver>),
+);
 
 impl ArcanumEngineBuilder {
     /// Create a builder. Call `with_auth_secret` or set `ARCANUM_AUTH_SECRET` env var
@@ -220,17 +277,17 @@ impl ArcanumEngineBuilder {
         self
     }
 
-    /// Registers an additional embedding provider. When one or more are present,
-    /// build() wraps the primary embedder plus all additional embedders in an
-    /// `EmbeddingParallelismRouter` that round-robins `embed` calls across them.
-    /// All embedders (primary + additional) must share one `dimension()` —
-    /// otherwise build() fails with a Config error. Not set by default.
-    /// Additional embedders must be replicas or alternate endpoints of the
-    /// SAME model as the primary: the router round-robins requests across
-    /// them interchangeably, and the embedding cache is namespaced by the
-    /// single configured `embedding.model_id`.
-    pub fn additional_embedder(mut self, e: Arc<dyn Embedder>) -> Self {
-        self.additional_embedders.push(e);
+    pub fn embedding_identity(mut self, identity: EmbeddingIdentity) -> Self {
+        self.embedding_identity = Some(identity);
+        self
+    }
+
+    pub fn embedding_replica(
+        mut self,
+        client: Arc<dyn Embedder>,
+        identity: EmbeddingIdentity,
+    ) -> Self {
+        self.additional_embedders.push((client, identity));
         self
     }
 
@@ -239,8 +296,7 @@ impl ArcanumEngineBuilder {
         self
     }
 
-    /// Registers an enricher under `name` so `EnrichmentConfig`'s per-intent
-    /// provider names (e.g. `entity_extraction_provider`) can route to it.
+    /// Registers an injected replacement for this catalog alias in intent routes.
     pub fn named_enricher(
         mut self,
         name: impl Into<String>,
@@ -374,43 +430,211 @@ impl ArcanumEngineBuilder {
     /// routes each named intent to its registered `named_enricher`, falling
     /// back to the default for unnamed intents. An unknown provider name is
     /// always a hard config error — never a silent fallback.
-    fn resolve_enricher(&self) -> Result<Option<Arc<dyn TextEnricher>>> {
-        let ec = &self.config.enrichment;
-        let intent_names = [
-            (EnrichIntent::ContextPrefix, &ec.context_prefix_provider),
-            (
-                EnrichIntent::ExtractEntities,
-                &ec.entity_extraction_provider,
-            ),
-            (EnrichIntent::Summarize, &ec.summarize_provider),
-            (EnrichIntent::Caption, &ec.caption_provider),
-            (EnrichIntent::RewriteQuery, &ec.rewrite_query_provider),
-        ];
-        let any_named = intent_names.iter().any(|(_, n)| n.is_some());
-        if !any_named {
-            return Ok(self.enricher.clone());
+    pub fn model_profile(mut self, name: impl Into<String>) -> Self {
+        self.selected_profile = Some(name.into());
+        self
+    }
+
+    /// Resolve model configuration before the host opens any stores.
+    pub fn prepare_models(mut self) -> Result<PreparedEngineBuilder> {
+        self.config.validate()?;
+        let env_profile = std::env::var("ARCANUM_MODEL_PROFILE").ok();
+        let explicit = self.selected_profile.as_deref();
+        let mut models = ResolvedModels::default();
+        let mut enricher = self.enricher.clone();
+        if let Some(client) = &self.embedder {
+            models.embedding = Some(ModelRoute::injected(
+                "embedder".into(),
+                Some(client.dimension()),
+            ));
         }
-        let default = self.enricher.clone().ok_or_else(|| {
-            ArcanumError::Config(
-                "enrichment providers are named in config but no default enricher is set — \
-             call .enricher(...) with the fallback provider"
-                    .into(),
-            )
-        })?;
-        let mut dispatcher = arcanum_models::EnrichmentDispatcher::new(default);
-        for (intent, name) in intent_names {
-            if let Some(name) = name {
-                let provider = self.named_enrichers.get(name).cloned().ok_or_else(|| {
-                    ArcanumError::Config(format!(
-                        "enrichment config names provider '{}' but no enricher was registered \
-                         under that name — call .named_enricher(\"{}\", ...)",
-                        name, name
-                    ))
-                })?;
-                dispatcher = dispatcher.with_override(intent, provider);
+        if enricher.is_some() {
+            models.enrichment = Some(ModelRoute::injected("enricher".into(), None));
+        }
+        for (alias, client, _) in &self.generators {
+            models.generators.insert(
+                alias.clone(),
+                ModelRoute::injected(client.model().to_owned(), None),
+            );
+        }
+        if let Some(routing) = &self.config.model_routing {
+            let profile = routing.select(explicit, env_profile.as_deref())?;
+            let factory = arcanum_models::ModelFactory::new(|key| std::env::var(key).ok());
+            let err = |field: &str, error: ArcanumError| {
+                ArcanumError::Config(format!(
+                    "model_routing profile '{}' field '{field}': {error}",
+                    profile.name
+                ))
+            };
+            if let Some(binding) = &profile.embedding {
+                if self.embedder.is_none() {
+                    self.embedder =
+                        Some(factory.embedder(binding).map_err(|e| err("embedding", e))?);
+                    models.embedding =
+                        Some(ModelRoute::configured(binding).map_err(|e| err("embedding", e))?);
+                }
+            }
+            if let Some(binding) = &profile.enrichment {
+                if enricher.is_none() {
+                    enricher = Some(
+                        factory
+                            .enricher(binding, false)
+                            .map_err(|e| err("enrichment", e))?,
+                    );
+                    models.enrichment =
+                        Some(ModelRoute::configured(binding).map_err(|e| err("enrichment", e))?);
+                }
+            }
+            if let (Some(client), Some(route)) = (enricher.take(), models.enrichment.as_ref()) {
+                enricher = Some(Arc::new(RoutedEnricher {
+                    client,
+                    route: route.clone(),
+                }));
+            }
+            if !profile.intents.is_empty() {
+                let default = enricher
+                    .take()
+                    .ok_or_else(|| ArcanumError::Config("intents require an enricher".into()))?;
+                let mut dispatcher = arcanum_models::EnrichmentDispatcher::new(default);
+                for (key, binding) in &profile.intents {
+                    let field = format!("intents.{key}");
+                    let intent = enrichment_intent(key).expect("validated intent");
+                    let (client, route) =
+                        if let Some(client) = self.named_enrichers.get(&binding.alias) {
+                            (
+                                client.clone(),
+                                ModelRoute::injected(binding.alias.clone(), None),
+                            )
+                        } else {
+                            (
+                                factory
+                                    .enricher(binding, key == "extract_entities")
+                                    .map_err(|e| err(&field, e))?,
+                                ModelRoute::configured(binding).map_err(|e| err(&field, e))?,
+                            )
+                        };
+                    let routed = Arc::new(RoutedEnricher {
+                        client,
+                        route: route.clone(),
+                    });
+                    models.intents.insert(key.clone(), route);
+                    dispatcher = dispatcher.with_override(intent, routed);
+                }
+                enricher = Some(Arc::new(dispatcher));
+            }
+            for (name, binding) in &profile.generators {
+                if !models.generators.contains_key(name) {
+                    let field = format!("generators.{name}");
+                    let client = factory.generator(binding).map_err(|e| err(&field, e))?;
+                    let route = ModelRoute::configured(binding).map_err(|e| err(&field, e))?;
+                    self.generators.push((
+                        name.clone(),
+                        Arc::new(RoutedGenerator {
+                            client,
+                            route: route.clone(),
+                        }),
+                        binding
+                            .model
+                            .max_output_tokens
+                            .expect("validated token limit"),
+                    ));
+                    models.generators.insert(name.clone(), route);
+                }
+            }
+            if self.reranker.is_none() {
+                match profile.reranker {
+                    Some(RerankerBinding::Llm) => {
+                        let client = enricher.clone().ok_or_else(|| {
+                            err(
+                                "reranker",
+                                ArcanumError::Config("llm requires an enricher".into()),
+                            )
+                        })?;
+                        self.reranker = Some(Arc::new(arcanum_retrieval::LlmReranker::new(client)));
+                        models.reranker = models
+                            .intents
+                            .get("rerank")
+                            .or(models.enrichment.as_ref())
+                            .cloned();
+                    }
+                    Some(RerankerBinding::CrossEncoder(binding)) => {
+                        use arcanum_models::factory::{supports, Capability};
+                        if !supports(binding.provider.adapter, Capability::Reranking)
+                            || binding.provider.api_key_env.is_some()
+                            || binding.model.reasoning_effort.is_some()
+                        {
+                            return Err(err("reranker", ArcanumError::Config("cross-encoder requires an unauthenticated endpoint and no reasoning options".into())));
+                        }
+                        let route =
+                            ModelRoute::configured(&binding).map_err(|e| err("reranker", e))?;
+                        self.reranker =
+                            Some(Arc::new(arcanum_retrieval::CrossEncoderReranker::new(
+                                route.endpoint.as_deref().expect("configured endpoint"),
+                            )));
+                        models.reranker = Some(route);
+                    }
+                    None => {}
+                }
+            } else {
+                models.reranker = Some(ModelRoute::injected("reranker".into(), None));
+            }
+            self.config.generate.default_generator = profile.default_generator;
+            self.config.verify.judge = profile.judge;
+            models.profile = Some(profile.name);
+        } else if explicit.is_some()
+            || env_profile
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty())
+        {
+            return Err(ArcanumError::Config(
+                "model profile selected without model_routing configuration".into(),
+            ));
+        }
+        models.default_generator = self.config.generate.default_generator.clone();
+        models.judge = self.config.verify.judge.clone();
+        models.enricher = enricher;
+        if let Some(route) = &models.embedding {
+            if let (Some(adapter), Some(endpoint), Some(dimension)) =
+                (route.adapter, &route.endpoint, route.dimension)
+            {
+                let adapter = serde_json::to_value(adapter).expect("serialize adapter");
+                self.embedding_identity = Some(EmbeddingIdentity::new(
+                    adapter.as_str().expect("adapter string"),
+                    endpoint,
+                    &route.model,
+                    dimension,
+                ));
             }
         }
-        Ok(Some(Arc::new(dispatcher)))
+        if let (Some(client), Some(identity)) = (&self.embedder, &self.embedding_identity) {
+            if client.dimension() == 0 || client.dimension() != identity.dimension {
+                return Err(ArcanumError::Config(
+                    "embedding identity dimension differs from the embedder".into(),
+                ));
+            }
+        }
+        for (client, identity) in &self.additional_embedders {
+            let Some(primary) = &self.embedder else {
+                return Err(ArcanumError::Config(
+                    "additional embedders require a primary embedder".into(),
+                ));
+            };
+            if client.dimension() != primary.dimension() {
+                return Err(ArcanumError::Config(format!(
+                    "all embedders must share one dimension; primary is {} but another reports {}",
+                    primary.dimension(),
+                    client.dimension()
+                )));
+            }
+            if Some(identity) != self.embedding_identity.as_ref() {
+                return Err(ArcanumError::Config(
+                    "embedding replica requires the primary embedding identity".into(),
+                ));
+            }
+        }
+        self.resolve_generators()?;
+        self.prepared = Some(models);
+        Ok(PreparedEngineBuilder(self))
     }
 
     /// Resolve the durable operation store. A builder-supplied store always
@@ -475,8 +699,7 @@ impl ArcanumEngineBuilder {
         Arc::new(LocalOperationPayloadStore::new("/tmp/arcanum-payloads"))
     }
 
-    /// Builds the generator map: builder-registered generators first, then
-    /// config entries not replaced by one. Checks `default_generator`.
+    /// Builds the shared generator map and checks generation and judge limits.
     fn resolve_generators(&self) -> Result<Arc<HashMap<String, GeneratorEntry>>> {
         let mut out: HashMap<String, GeneratorEntry> = HashMap::new();
         let entry =
@@ -509,50 +732,8 @@ impl ArcanumEngineBuilder {
                 )));
             }
         }
-        for (name, gc) in &self.config.generate.generators {
-            if gc.max_output_tokens == 0 {
-                return Err(ArcanumError::Config(format!(
-                    "generator '{name}': max_output_tokens must be greater than zero"
-                )));
-            }
-        }
         for (name, generator, max) in &self.generators {
             out.insert(name.clone(), entry(name, generator.clone(), *max));
-        }
-        for (name, gc) in &self.config.generate.generators {
-            if out.contains_key(name) {
-                continue;
-            }
-            let api_key = match &gc.api_key_env {
-                Some(var) => Some(std::env::var(var).map_err(|_| {
-                    ArcanumError::Config(format!(
-                        "generator '{name}': environment variable {var} is not set"
-                    ))
-                })?),
-                None => None,
-            };
-            let generator: Arc<dyn Generator> = match gc.protocol {
-                GeneratorProtocol::Anthropic => {
-                    let key = api_key.ok_or_else(|| {
-                        ArcanumError::Config(format!(
-                            "generator '{name}': anthropic protocol requires api_key_env"
-                        ))
-                    })?;
-                    Arc::new(arcanum_models::AnthropicGenerator::new(
-                        gc.model.clone(),
-                        key,
-                        gc.base_url.clone(),
-                    ))
-                }
-                GeneratorProtocol::OpenaiCompatible => {
-                    Arc::new(arcanum_models::OpenAiCompatibleGenerator::new(
-                        gc.model.clone(),
-                        api_key,
-                        gc.base_url.clone(),
-                    ))
-                }
-            };
-            out.insert(name.clone(), entry(name, generator, gc.max_output_tokens));
         }
         if !out.is_empty() {
             match self.config.generate.default_generator.as_deref() {
@@ -599,8 +780,12 @@ impl ArcanumEngineBuilder {
     }
 
     pub async fn build(self) -> Result<Arc<ArcanumEngine>> {
+        self.prepare_models()?.build().await
+    }
+
+    async fn build_prepared(mut self) -> Result<Arc<ArcanumEngine>> {
+        let models = self.prepared.take().expect("models prepared");
         let generators = self.resolve_generators()?;
-        self.config.validate()?;
 
         // Resolve the durable operation store before the queue is shared: every
         // submission persists Accepted here and every worker persists Running +
@@ -608,9 +793,7 @@ impl ArcanumEngineBuilder {
         let operation_store = self.resolve_operation_store().await?;
         let payload_store = self.resolve_payload_store();
 
-        // Resolved unconditionally (not just when pipeline workers are wired) so an
-        // unknown provider name in enrichment config always fails build().
-        let enricher = self.resolve_enricher()?;
+        let enricher = models.enricher();
 
         let secret = self.auth_secret
             .or_else(|| std::env::var("ARCANUM_AUTH_SECRET").ok())
@@ -760,47 +943,48 @@ impl ArcanumEngineBuilder {
             invalidators.push(c.clone());
         }
 
-        // Compose + validate additional embedders unconditionally — not just when a
-        // vector_store is also configured — so a dimension mismatch is always caught
-        // and additional embedders are never silently ignored.
-        let composed_embedder: Option<Arc<dyn Embedder>> = match &self.embedder {
-            Some(embedder) => Some(compose_embedder(
-                embedder.clone(),
-                self.additional_embedders.clone(),
-            )?),
-            None if self.additional_embedders.is_empty() => None,
-            None => {
-                return Err(ArcanumError::Config(
-                    "additional embedders require a primary .embedder(...)".into(),
+        let mut composed_embedder = None;
+        if let Some(client) = &self.embedder {
+            let client = compose_embedder(
+                client.clone(),
+                self.additional_embedders
+                    .iter()
+                    .map(|(client, _)| client.clone())
+                    .collect(),
+            )?;
+            let dimension = client.dimension();
+            let client: Arc<dyn Embedder> = if dimension == 0 {
+                client
+            } else {
+                Arc::new(arcanum_models::factory::DimensionCheckedEmbedder::new(
+                    client, dimension,
                 ))
-            }
-        };
-
-        // Wire pipeline workers if embedder + vector_store are available.
-        if let (Some(embedder), Some(vector_store)) = (&composed_embedder, &self.vector_store) {
-            // Monitor sits inside the cache so cache hits don't pollute provider health stats.
-            let embedder: Arc<dyn Embedder> = Arc::new(arcanum_models::MonitoredEmbedder::new(
-                embedder.clone(),
-                &self.config.embedding.provider,
-            ));
-            let embedder: Arc<dyn Embedder> = match &self.config.embedding.cache_redis_url {
-                Some(url) => {
+            };
+            let provider = models
+                .embedding
+                .as_ref()
+                .map_or("injected", |route| route.provider.as_str());
+            let monitored: Arc<dyn Embedder> =
+                Arc::new(arcanum_models::MonitoredEmbedder::new(client, provider));
+            let wrapped: Arc<dyn Embedder> = match (
+                &self.config.embedding.cache_redis_url,
+                &self.embedding_identity,
+            ) {
+                (Some(url), Some(identity)) => {
                     let cache = Arc::new(
-                        arcanum_models::EmbeddingCache::new(
-                            url,
-                            &self.config.embedding.model_id,
-                            embedder.dimension(),
-                        )
-                        .await?,
+                        arcanum_models::EmbeddingCache::new(url, &identity.namespace(), dimension)
+                            .await?,
                     );
                     invalidators.push(cache.clone());
-                    Arc::new(arcanum_models::CachingEmbedder::new(
-                        embedder.clone(),
-                        cache,
-                    ))
+                    Arc::new(arcanum_models::CachingEmbedder::new(monitored, cache))
                 }
-                None => embedder.clone(),
+                _ => monitored,
             };
+            composed_embedder = Some(wrapped);
+        }
+
+        // Document ingestion and query retrieval share the selected vector space.
+        if let (Some(embedder), Some(vector_store)) = (&composed_embedder, &self.vector_store) {
             let deps = Arc::new(PipelineDeps {
                 loaders: Arc::new(
                     LoaderRegistry::new()
@@ -904,7 +1088,7 @@ impl ArcanumEngineBuilder {
         }
         let mut orchestrator = RetrievalOrchestrator::new(orch_mode);
         let mut retriever_count = 0;
-        if let (Some(vs), Some(emb)) = (&self.vector_store, &self.embedder) {
+        if let (Some(vs), Some(emb)) = (&self.vector_store, &composed_embedder) {
             orchestrator =
                 orchestrator.add_retriever(Arc::new(VectorRetriever::new(vs.clone(), emb.clone())));
             orchestrator = orchestrator
@@ -928,7 +1112,7 @@ impl ArcanumEngineBuilder {
             )));
             retriever_count += 1;
         }
-        if let (Some(ts), Some(emb)) = (&self.tree_store, &self.embedder) {
+        if let (Some(ts), Some(emb)) = (&self.tree_store, &composed_embedder) {
             let cms = chunk_metadata_store
                 .as_ref()
                 .expect("registry presence checked above");
@@ -1087,6 +1271,7 @@ impl ArcanumEngineBuilder {
 
         Ok(Arc::new(ArcanumEngine {
             config: self.config,
+            models,
             ingestion,
             retrieval,
             context,
@@ -1187,8 +1372,18 @@ mod tests {
 
     #[tokio::test]
     async fn enrichment_config_routes_intents_to_named_providers() {
-        let mut config = ArcanumConfig::default();
-        config.enrichment.entity_extraction_provider = Some("gliner".into());
+        let config: ArcanumConfig = serde_json::from_value(serde_json::json!({
+            "model_routing": {
+                "default_profile": "test",
+                "providers": {"local":{"adapter":"ollama"}},
+                "models": {
+                    "default":{"provider":"local","model":"default"},
+                    "gliner":{"provider":"local","model":"gliner"}
+                },
+                "profiles":{"test":{"enrichment":"default","intents":{"extract_entities":"gliner"}}}
+            }
+        }))
+        .unwrap();
         let builder = ArcanumEngine::builder()
             .config(config)
             .auth_secret("a-32-char-secret-for-testing-ok!")
@@ -1197,14 +1392,16 @@ mod tests {
             .named_enricher("gliner", Arc::new(TaggingEnricher("gliner")));
 
         let enricher = builder
-            .resolve_enricher()
-            .expect("resolve_enricher should succeed")
+            .prepare_models()
+            .unwrap()
+            .models()
+            .enricher()
             .expect("an enricher should be resolved once a provider name is set");
 
         let entities = enricher
             .enrich(EnrichRequest {
                 text: "irrelevant".into(),
-                intent: EnrichIntent::ExtractEntities,
+                intent: arcanum_core::types::EnrichIntent::ExtractEntities,
                 context: None,
             })
             .await
@@ -1217,7 +1414,7 @@ mod tests {
         let summary = enricher
             .enrich(EnrichRequest {
                 text: "irrelevant".into(),
-                intent: EnrichIntent::Summarize,
+                intent: arcanum_core::types::EnrichIntent::Summarize,
                 context: None,
             })
             .await
@@ -1225,40 +1422,6 @@ mod tests {
         assert_eq!(
             summary.0, "default",
             "Summarize has no named provider and should fall back to the default"
-        );
-    }
-
-    #[tokio::test]
-    async fn rewrite_query_provider_unknown_name_is_config_error() {
-        let mut config = ArcanumConfig::default();
-        config.enrichment.rewrite_query_provider = Some("nope".into());
-        let err = ArcanumEngine::builder()
-            .config(config)
-            .auth_secret("a-32-char-secret-for-testing-ok!")
-            .version_store(Arc::new(arcanum_core::traits::NoOpDocumentVersionStore))
-            .enricher(Arc::new(TaggingEnricher("default")))
-            .build()
-            .await
-            .expect_err("must fail");
-        assert!(err.to_string().contains("nope"), "{}", err);
-    }
-
-    #[tokio::test]
-    async fn unknown_enrichment_provider_name_fails_build() {
-        let mut config = ArcanumConfig::default();
-        config.enrichment.summarize_provider = Some("no-such-provider".into());
-        let err = ArcanumEngine::builder()
-            .config(config)
-            .auth_secret("a-32-char-secret-for-testing-ok!")
-            .version_store(Arc::new(arcanum_core::traits::NoOpDocumentVersionStore))
-            .enricher(Arc::new(TaggingEnricher("default")))
-            .build()
-            .await
-            .expect_err("must fail");
-        assert!(
-            err.to_string().contains("no-such-provider"),
-            "error should name the unknown provider: {}",
-            err
         );
     }
 
@@ -1274,14 +1437,16 @@ mod tests {
             .enricher(Arc::new(TaggingEnricher("default")));
 
         let enricher = builder
-            .resolve_enricher()
-            .expect("resolve_enricher should succeed")
+            .prepare_models()
+            .unwrap()
+            .models()
+            .enricher()
             .expect("default enricher should be passed through");
 
         let result = enricher
             .enrich(EnrichRequest {
                 text: "irrelevant".into(),
-                intent: EnrichIntent::Summarize,
+                intent: arcanum_core::types::EnrichIntent::Summarize,
                 context: None,
             })
             .await
@@ -1376,24 +1541,16 @@ mod tests {
         Arc::new(arcanum_core::traits::InMemoryChunkMetadataStore::new())
     }
 
-    fn generate_config(
-        default: Option<&str>,
-        api_key_env: Option<&str>,
-        protocol: arcanum_core::config::GeneratorProtocol,
-    ) -> ArcanumConfig {
-        let mut cfg = ArcanumConfig::default();
-        cfg.generate.default_generator = default.map(String::from);
-        cfg.generate.generators.insert(
-            "smart".into(),
-            arcanum_core::config::GeneratorConfig {
-                protocol,
-                model: "m".into(),
-                api_key_env: api_key_env.map(String::from),
-                base_url: None,
-                max_output_tokens: 100,
-            },
-        );
-        cfg
+    fn generate_config(api_key_env: Option<&str>) -> ArcanumConfig {
+        serde_json::from_value(serde_json::json!({
+            "model_routing": {
+                "default_profile": "test",
+                "providers": {"provider":{"adapter":"anthropic","api_key_env":api_key_env}},
+                "models": {"model":{"provider":"provider","model":"m","max_output_tokens":100}},
+                "profiles":{"test":{"generators":{"smart":"model"},"default_generator":"smart"}}
+            }
+        }))
+        .unwrap()
     }
 
     fn build_err_msg(r: Result<Arc<ArcanumEngine>>) -> String {
@@ -1406,14 +1563,7 @@ mod tests {
     #[tokio::test]
     async fn zero_generate_limits_are_config_errors() {
         type Tweak = fn(&mut ArcanumConfig);
-        let tweaks: [(&str, Tweak); 5] = [
-            ("max_output_tokens", |c| {
-                c.generate
-                    .generators
-                    .get_mut("smart")
-                    .unwrap()
-                    .max_output_tokens = 0
-            }),
+        let tweaks: [(&str, Tweak); 4] = [
             ("first_token_timeout_secs", |c| {
                 c.generate.first_token_timeout_secs = 0
             }),
@@ -1424,11 +1574,7 @@ mod tests {
             }),
         ];
         for (key, tweak) in tweaks {
-            let mut cfg = generate_config(
-                Some("smart"),
-                Some("PATH"),
-                arcanum_core::config::GeneratorProtocol::OpenaiCompatible,
-            );
+            let mut cfg = generate_config(Some("PATH"));
             tweak(&mut cfg);
             let msg = build_err_msg(
                 base_builder()
@@ -1603,12 +1749,7 @@ mod tests {
 
     #[tokio::test]
     async fn unset_api_key_env_is_config_error() {
-        use arcanum_core::config::GeneratorProtocol;
-        let cfg = generate_config(
-            Some("smart"),
-            Some("ARCANUM_TEST_UNSET_KEY_7F3"),
-            GeneratorProtocol::Anthropic,
-        );
+        let cfg = generate_config(Some("ARCANUM_TEST_UNSET_KEY_7F3"));
         let r = base_builder()
             .config(cfg)
             .chunk_metadata_store(registry())
@@ -1619,24 +1760,18 @@ mod tests {
 
     #[tokio::test]
     async fn anthropic_without_api_key_env_is_config_error() {
-        use arcanum_core::config::GeneratorProtocol;
-        let cfg = generate_config(Some("smart"), None, GeneratorProtocol::Anthropic);
+        let cfg = generate_config(None);
         let r = base_builder()
             .config(cfg)
             .chunk_metadata_store(registry())
             .build()
             .await;
-        assert!(build_err_msg(r).contains("smart"));
+        assert!(build_err_msg(r).contains("api_key_env"));
     }
 
     #[tokio::test]
     async fn builder_generator_replaces_config_entry() {
-        use arcanum_core::config::GeneratorProtocol;
-        let cfg = generate_config(
-            Some("smart"),
-            Some("ARCANUM_TEST_UNSET_KEY_7F3"),
-            GeneratorProtocol::Anthropic,
-        );
+        let cfg = generate_config(Some("ARCANUM_TEST_UNSET_KEY_7F3"));
         let engine = base_builder()
             .config(cfg)
             .chunk_metadata_store(registry())
@@ -1832,6 +1967,12 @@ mod tests {
             .auth_secret("a-32-char-secret-for-testing-ok!")
             .vector_store(Arc::new(FakeVectorStore))
             .embedder(Arc::new(FakeEmbedder))
+            .embedding_identity(EmbeddingIdentity::new(
+                "test",
+                "http://localhost",
+                "fixture",
+                FakeEmbedder.dimension(),
+            ))
             .enricher(Arc::new(FakeEnricher))
             .version_store(Arc::new(arcanum_core::traits::NoOpDocumentVersionStore))
             .build()
@@ -2141,10 +2282,10 @@ mod tests {
                 std::sync::atomic::AtomicUsize::new(0),
                 3,
             )))
-            .additional_embedder(Arc::new(CountingEmbedder(
-                std::sync::atomic::AtomicUsize::new(0),
-                4,
-            )))
+            .embedding_replica(
+                Arc::new(CountingEmbedder(std::sync::atomic::AtomicUsize::new(0), 4)),
+                EmbeddingIdentity::new("test", "", "replica", 4),
+            )
             .version_store(Arc::new(arcanum_core::traits::NoOpDocumentVersionStore))
             .build()
             .await
@@ -2177,10 +2318,10 @@ mod tests {
         let err = ArcanumEngine::builder()
             .config(config)
             .auth_secret("a-32-char-secret-for-testing-ok!")
-            .additional_embedder(Arc::new(CountingEmbedder(
-                std::sync::atomic::AtomicUsize::new(0),
-                3,
-            )))
+            .embedding_replica(
+                Arc::new(CountingEmbedder(std::sync::atomic::AtomicUsize::new(0), 3)),
+                EmbeddingIdentity::new("test", "", "replica", 3),
+            )
             .version_store(Arc::new(arcanum_core::traits::NoOpDocumentVersionStore))
             .build()
             .await

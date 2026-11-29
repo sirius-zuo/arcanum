@@ -6,15 +6,17 @@ use tracing::instrument;
 pub struct OllamaProvider {
     base_url: String,
     embed_model: String,
+    dimension: usize,
     generate_model: String,
     client: reqwest::Client,
 }
 
 impl OllamaProvider {
-    pub fn new(base_url: &str, embed_model: &str, generate_model: &str) -> Self {
+    pub fn new(base_url: &str, embed_model: &str, generate_model: &str, dimension: usize) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             embed_model: embed_model.to_string(),
+            dimension,
             generate_model: generate_model.to_string(),
             client: reqwest::Client::new(),
         }
@@ -37,6 +39,9 @@ struct GenerateRequest {
     model: String,
     prompt: String,
     stream: bool,
+    think: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -78,8 +83,8 @@ impl Embedder for OllamaProvider {
     }
 
     fn dimension(&self) -> usize {
-        0
-    } // determined at runtime from API response
+        self.dimension
+    }
 }
 
 #[async_trait]
@@ -95,6 +100,8 @@ impl TextEnricher for OllamaProvider {
                 model: self.generate_model.clone(),
                 prompt,
                 stream: false,
+                think: false,
+                format: matches!(request.intent, EnrichIntent::ExtractEntities).then_some("json"),
             })
             .send()
             .await
@@ -120,7 +127,8 @@ pub fn build_prompt_for_enricher(req: &EnrichRequest) -> String {
         EnrichIntent::Summarize => format!("Summarize the following text concisely:\n{}", req.text),
         EnrichIntent::ExtractEntities => format!(
             "Extract named entities and relationships from the following text as JSON \
-             {{\"entities\": [...], \"relations\": [...]}}: \n{}",
+             with entities having name and entity_type keys and relations having source, relation, and target keys. \
+             Use only entity names from entities in the relations. Return a JSON object with entities and relations arrays.\n{}",
             req.text
         ),
         EnrichIntent::Caption => format!("Describe this image content: {}", req.text),

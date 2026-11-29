@@ -6,19 +6,27 @@ use tracing::instrument;
 
 pub struct MistralProvider {
     api_key: String,
+    base_url: String,
     pub embed_model: String,
+    dimension: usize,
     pub generate_model: String,
     client: reqwest::Client,
 }
 
 impl MistralProvider {
-    pub fn new(api_key: &str, embed_model: &str, generate_model: &str) -> Self {
+    pub fn new(api_key: &str, embed_model: &str, generate_model: &str, dimension: usize) -> Self {
         Self {
             api_key: api_key.to_string(),
+            base_url: "https://api.mistral.ai/v1".into(),
             embed_model: embed_model.to_string(),
+            dimension,
             generate_model: generate_model.to_string(),
             client: reqwest::Client::new(),
         }
+    }
+    pub(crate) fn at_endpoint(mut self, url: &str) -> Self {
+        self.base_url = url.to_owned();
+        self
     }
 }
 
@@ -74,7 +82,7 @@ impl Embedder for MistralProvider {
         let result: Result<Vec<Vector>> = async {
             let resp: MistralEmbedResponse = self
                 .client
-                .post("https://api.mistral.ai/v1/embeddings")
+                .post(format!("{}/embeddings", self.base_url))
                 .bearer_auth(&self.api_key)
                 .json(&MistralEmbedRequest {
                     input: inputs,
@@ -97,10 +105,7 @@ impl Embedder for MistralProvider {
     }
 
     fn dimension(&self) -> usize {
-        match self.embed_model.as_str() {
-            "mistral-embed" => 1024,
-            _ => 1024,
-        }
+        self.dimension
     }
 }
 
@@ -112,7 +117,7 @@ impl TextEnricher for MistralProvider {
         let prompt = crate::ollama::build_prompt_for_enricher(&request);
         let result = self
             .client
-            .post("https://api.mistral.ai/v1/chat/completions")
+            .post(format!("{}/chat/completions", self.base_url))
             .bearer_auth(&self.api_key)
             .json(&MistralChatRequest {
                 model: &self.generate_model,
@@ -149,14 +154,14 @@ mod tests {
 
     #[test]
     fn test_mistral_provider_construction() {
-        let p = MistralProvider::new("key", "mistral-embed", "mistral-small-latest");
+        let p = MistralProvider::new("key", "mistral-embed", "mistral-small-latest", 1024);
         assert_eq!(p.embed_model, "mistral-embed");
         assert_eq!(p.generate_model, "mistral-small-latest");
     }
 
     #[test]
     fn test_mistral_dimension() {
-        let p = MistralProvider::new("key", "mistral-embed", "mistral-small-latest");
+        let p = MistralProvider::new("key", "mistral-embed", "mistral-small-latest", 1024);
         assert_eq!(p.dimension(), 1024);
     }
 }

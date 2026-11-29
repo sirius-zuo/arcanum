@@ -7,7 +7,7 @@ pub mod rate_limit;
 pub mod secret_store;
 pub mod services;
 
-pub use engine::{ArcanumEngine, ArcanumEngineBuilder};
+pub use engine::{ArcanumEngine, ArcanumEngineBuilder, PreparedEngineBuilder};
 pub use services::{
     admin::AdminService,
     collection::CollectionService,
@@ -17,3 +17,5 @@ pub use services::{
     retrieval::RetrievalService,
     source::IngestionSourceService,
 };
+
+pub mod model_routing;

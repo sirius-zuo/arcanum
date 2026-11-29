@@ -1,7 +1,7 @@
 use crate::types::PerBackendChunkConfig;
 use crate::{ArcanumError, Result};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use tokio::sync::RwLock;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -158,10 +158,8 @@ impl Default for DoclingBackendConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct EmbeddingConfig {
-    pub provider: String,
-    pub model_id: String,
-    pub dimension: usize,
     pub batch_size: usize,
     pub parallelism: usize,
     #[serde(default)]
@@ -171,23 +169,11 @@ pub struct EmbeddingConfig {
 impl Default for EmbeddingConfig {
     fn default() -> Self {
         Self {
-            provider: "ollama".to_string(),
-            model_id: "nomic-embed-text".to_string(),
-            dimension: 0,
             batch_size: 32,
             parallelism: 4,
             cache_redis_url: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct EnrichmentConfig {
-    pub context_prefix_provider: Option<String>,
-    pub entity_extraction_provider: Option<String>,
-    pub summarize_provider: Option<String>,
-    pub caption_provider: Option<String>,
-    pub rewrite_query_provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -246,8 +232,9 @@ impl Default for ContextConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GenerateConfig {
+    #[serde(skip)]
     pub default_generator: Option<String>,
     pub default_max_tokens: u32,
     pub summarize_token_budget: usize,
@@ -255,7 +242,6 @@ pub struct GenerateConfig {
     pub first_token_timeout_secs: u64,
     pub total_timeout_secs: u64,
     pub no_context_answer: String,
-    pub generators: BTreeMap<String, GeneratorConfig>,
 }
 
 impl Default for GenerateConfig {
@@ -268,32 +254,14 @@ impl Default for GenerateConfig {
             first_token_timeout_secs: 30,
             total_timeout_secs: 120,
             no_context_answer: "No relevant information was found in the collection.".into(),
-            generators: BTreeMap::new(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GeneratorConfig {
-    pub protocol: GeneratorProtocol,
-    pub model: String,
-    #[serde(default)]
-    pub api_key_env: Option<String>,
-    #[serde(default)]
-    pub base_url: Option<String>,
-    pub max_output_tokens: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GeneratorProtocol {
-    Anthropic,
-    OpenaiCompatible,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct VerifyConfig {
+    #[serde(skip)]
     pub judge: Option<String>,
     pub max_answer_chars: usize,
     pub max_passages: usize,
@@ -327,14 +295,28 @@ pub struct ServerConfig {
 pub struct ArcanumConfig {
     #[serde(default)]
     pub model_routing: Option<crate::model_routing::ModelRoutingConfig>,
+    #[serde(
+        default,
+        skip_serializing,
+        rename = "enrichment",
+        deserialize_with = "reject_retired_routing"
+    )]
+    #[doc(hidden)]
+    pub retired_enrichment: (),
+    #[serde(
+        default,
+        skip_serializing,
+        rename = "atlas",
+        deserialize_with = "reject_retired_routing"
+    )]
+    #[doc(hidden)]
+    pub retired_atlas: (),
     #[serde(default)]
     pub global: GlobalConfig,
     #[serde(default)]
     pub ingestion: IngestionConfig,
     #[serde(default)]
     pub embedding: EmbeddingConfig,
-    #[serde(default)]
-    pub enrichment: EnrichmentConfig,
     #[serde(default)]
     pub storage: StorageConfig,
     #[serde(default)]
@@ -351,6 +333,24 @@ pub struct ArcanumConfig {
     pub generate: GenerateConfig,
     #[serde(default)]
     pub verify: VerifyConfig,
+}
+
+fn reject_retired_routing<'de, D: serde::Deserializer<'de>>(
+    _: D,
+) -> std::result::Result<(), D::Error> {
+    Err(serde::de::Error::custom(
+        "use model_routing for model selection",
+    ))
+}
+
+pub fn configured_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("ARCANUM_CONFIG_FILE")
+        .filter(|value| !value.is_empty())
+        .map(Into::into)
+}
+
+pub fn deployment_config_path(default: impl Into<std::path::PathBuf>) -> std::path::PathBuf {
+    configured_file().unwrap_or_else(|| default.into())
 }
 
 impl ArcanumConfig {
@@ -377,12 +377,6 @@ impl ArcanumConfig {
             if let Ok(n) = v.parse() {
                 cfg.ingestion.max_upload_bytes = n;
             }
-        }
-        if let Ok(v) = std::env::var("ARCANUM_EMBEDDING_PROVIDER") {
-            cfg.embedding.provider = v;
-        }
-        if let Ok(v) = std::env::var("ARCANUM_EMBEDDING_MODEL_ID") {
-            cfg.embedding.model_id = v;
         }
         if let Ok(v) = std::env::var("ARCANUM_EVAL_ENABLED") {
             cfg.eval.enabled = v == "true" || v == "1";
@@ -432,12 +426,6 @@ impl ArcanumConfig {
         }
         if std::env::var("ARCANUM_INGESTION_MAX_UPLOAD_BYTES").is_ok() {
             cfg.ingestion.max_upload_bytes = from_env.ingestion.max_upload_bytes;
-        }
-        if std::env::var("ARCANUM_EMBEDDING_PROVIDER").is_ok() {
-            cfg.embedding.provider = from_env.embedding.provider;
-        }
-        if std::env::var("ARCANUM_EMBEDDING_MODEL_ID").is_ok() {
-            cfg.embedding.model_id = from_env.embedding.model_id;
         }
         if std::env::var("ARCANUM_EVAL_ENABLED").is_ok() {
             cfg.eval.enabled = from_env.eval.enabled;
@@ -548,7 +536,6 @@ mod tests {
         let cfg = ArcanumConfig::default();
         assert_eq!(cfg.ingestion.worker_pool_size, 4);
         assert_eq!(cfg.ingestion.queue_capacity, 10_000);
-        assert_eq!(cfg.embedding.provider, "ollama");
         assert!(!cfg.eval.enabled);
         assert!(!cfg.admin.portal_enabled);
     }
@@ -819,9 +806,6 @@ query_cache = { max_entries = 500, ttl_secs = 120 }
         // Parses when present (via ArcanumConfig which contains EmbeddingConfig).
         let toml = r#"
 [embedding]
-provider = "ollama"
-model_id = "nomic-embed-text"
-dimension = 768
 batch_size = 32
 parallelism = 4
 cache_redis_url = "redis://localhost:6390"
@@ -853,23 +837,6 @@ database_url = "postgres://arcanum:arcanum@localhost:5439/arcanum"
         );
     }
 
-    const GENERATE_TOML: &str = r#"
-[generate]
-default_generator = "smart"
-
-[generate.generators.smart]
-protocol          = "anthropic"
-model             = "claude-sonnet-5-5"
-api_key_env       = "ANTHROPIC_API_KEY"
-max_output_tokens = 4096
-
-[generate.generators.local]
-protocol          = "openai_compatible"
-base_url          = "http://localhost:11434/v1"
-model             = "llama3.1"
-max_output_tokens = 2048
-"#;
-
     #[test]
     fn generate_config_defaults() {
         let g = ArcanumConfig::default().generate;
@@ -883,40 +850,6 @@ max_output_tokens = 2048
             g.no_context_answer,
             "No relevant information was found in the collection."
         );
-        assert!(g.generators.is_empty());
-    }
-
-    #[test]
-    fn generate_config_parses_generators() {
-        let cfg: ArcanumConfig = toml::from_str(GENERATE_TOML).unwrap();
-        let g = &cfg.generate;
-        assert_eq!(g.default_generator.as_deref(), Some("smart"));
-        assert_eq!(g.generators["smart"].protocol, GeneratorProtocol::Anthropic);
-        assert_eq!(
-            g.generators["smart"].api_key_env.as_deref(),
-            Some("ANTHROPIC_API_KEY")
-        );
-        assert_eq!(g.generators["smart"].max_output_tokens, 4096);
-        assert_eq!(
-            g.generators["local"].protocol,
-            GeneratorProtocol::OpenaiCompatible
-        );
-        assert_eq!(
-            g.generators["local"].base_url.as_deref(),
-            Some("http://localhost:11434/v1")
-        );
-        assert_eq!(g.summarize_token_budget, 8000);
-    }
-
-    #[test]
-    fn unknown_protocol_fails_to_parse() {
-        let toml = r#"
-[generate.generators.x]
-protocol = "grpc"
-model = "m"
-max_output_tokens = 1
-"#;
-        assert!(toml::from_str::<ArcanumConfig>(toml).is_err());
     }
 
     #[test]
@@ -929,13 +862,5 @@ max_output_tokens = 1
         assert_eq!(v.max_sentences_per_batch, 40);
         assert_eq!(v.judge_max_output_tokens, 8192);
         assert_eq!(v.judge_timeout_secs, 90);
-    }
-
-    #[test]
-    fn verify_config_parses_judge_and_keeps_defaults() {
-        let cfg: ArcanumConfig = toml::from_str("[verify]\njudge = \"cheap\"\n").unwrap();
-        assert_eq!(cfg.verify.judge.as_deref(), Some("cheap"));
-        assert_eq!(cfg.verify.max_passages, 50);
-        assert_eq!(cfg.verify.judge_timeout_secs, 90);
     }
 }
