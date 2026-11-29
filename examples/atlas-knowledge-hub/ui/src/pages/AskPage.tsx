@@ -1,22 +1,20 @@
-import { MessageSquareText } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import type { GenerateRequest } from '../api/types'
 import { AskForm } from '../components/AskForm'
 import type { AskSubmit } from '../components/AskForm'
-import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { HowItWorks } from '../components/HowItWorks'
 import { PageHeader } from '../components/PageHeader'
 import { TurnCard } from '../components/TurnCard'
 import type { TurnMeta } from '../components/TurnCard'
-import { ROUTES, routeMeta } from '../routes'
+import { routeMeta } from '../routes'
 import { useAsk, verifyUnavailableMessage } from '../state/ask'
 import type { AskState } from '../state/ask'
 import { useBootstrap } from '../state/bootstrap'
 import { useTourSignal } from '../state/tour'
 
 const meta = routeMeta('/ask')
-const step = String(ROUTES.indexOf(meta) + 1).padStart(2, '0')
 
 const HOW_ARCANUM = ['POST /api/v1/generate']
 const HOW_DEMO: string[] = []
@@ -29,6 +27,7 @@ interface PastTurn {
 
 export default function AskPage() {
   const { data: boot } = useBootstrap()
+  const location = useLocation()
   const ask = useAsk()
   const signal = useTourSignal()
   const [past, setPast] = useState<PastTurn[]>([])
@@ -60,7 +59,7 @@ export default function AskPage() {
 
   const currentId = current?.id
   useEffect(() => {
-    if (currentId !== undefined) latest.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    if (currentId !== undefined) latest.current?.scrollIntoView?.({ block: 'start' })
   }, [currentId])
 
   if (!boot) return null
@@ -83,41 +82,34 @@ export default function AskPage() {
   return (
     <>
       <PageHeader
-        eyebrow={`${step} / ${meta.label}`}
         title={meta.label}
-        description={meta.blurb}
         actions={<HowItWorks arcanum={HOW_ARCANUM} demo={HOW_DEMO} />}
       />
 
       {generateOff ? (
         <ErrorState
           title="Generation is not available"
-          message="This server has no generator or no chunk registry, so it cannot answer questions. Search and Context still work."
+          message="This server needs a generator and a chunk registry to answer questions."
+          action={<Link to="/search" className="inline-flex min-h-9 items-center text-sm font-medium text-accent underline">Search documents</Link>}
           fix="ollama serve && ollama pull qwen2.5   # then restart Atlas"
         />
       ) : (
-        <div className="flex min-h-[calc(100vh-14rem)] flex-col">
-          <div className="flex-1 space-y-10 pb-6" aria-live="off">
-            {!current && (
-              <EmptyState
-                icon={MessageSquareText}
-                title="Ask the Halcyon corpus"
-                description="Answers stream in with clickable citations. Click a citation to jump to the passage it came from, down to the byte range in the source document."
-              />
-            )}
-            {past.map((t) => (
-              <TurnCard key={t.id} meta={t.meta} state={t.state} />
-            ))}
-            {current && (
-              <div ref={latest} className="scroll-mt-24">
-                <TurnCard key={current.id} meta={current.meta} state={ask.state} />
-              </div>
-            )}
+        <>
+          {current && (
+            <div className="mb-6 space-y-8">
+              {[...past, { ...current, state: ask.state }].map((turn) => (
+                <div key={turn.id} ref={turn.id === current.id ? latest : undefined} className="scroll-mt-24">
+                  <TurnCard meta={turn.meta} state={turn.state} />
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="max-w-3xl">
+            <AskForm boot={boot} busy={busy} onSubmit={submit} onStop={ask.stop}
+              verifyDisabledReason={verifyBlocked} restore={restore} showExamples={!current}
+              focusQuestion={location.state?.focusQuestion === true} />
           </div>
-          <div className="sticky bottom-4 z-20">
-            <AskForm boot={boot} busy={busy} onSubmit={submit} onStop={ask.stop} verifyDisabledReason={verifyBlocked} restore={restore} showExamples={!current} />
-          </div>
-        </div>
+        </>
       )}
     </>
   )

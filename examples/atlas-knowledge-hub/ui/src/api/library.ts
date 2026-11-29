@@ -45,7 +45,8 @@ export function useDocumentText(documentId: string, versionNum: number) {
     queryKey: ['demo', 'document-text', documentId, versionNum],
     queryFn: () => client.get<DocumentText>(`/demo/documents/${encodeURIComponent(documentId)}/versions/${versionNum}/text`),
     enabled: data !== null,
-    staleTime: Infinity,
+    // Canonical text is immutable, but the same version can become superseded.
+    staleTime: 0,
     retry: false,
   })
 }

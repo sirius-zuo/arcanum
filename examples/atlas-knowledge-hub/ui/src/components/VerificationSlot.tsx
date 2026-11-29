@@ -17,20 +17,24 @@ export interface VerificationSlotProps {
   /** The answer finished (the `done` event arrived). */
   finished: boolean
   stopped?: boolean
+  onSelectSource?: (refId: string, trigger: HTMLButtonElement) => void
 }
 
 /** What Ask shows under an answer when verification was requested. */
-export function VerificationSlot({ requested, verification, running, answer, finished, stopped }: VerificationSlotProps) {
+export function VerificationSlot({ requested, verification, running, answer, finished, stopped, onSelectSource }: VerificationSlotProps) {
   const [selected, setSelected] = useState<number | null>(null)
-  if (!requested) return null
   const box = 'rounded-lg border border-border bg-surface-2/60 px-3 py-2 text-sm'
+
+  if (!requested) {
+    return finished && <p className={box} role="status">Verification was off.</p>
+  }
 
   if (verification === undefined) {
     if (running) {
       return (
         <div className={`${box} flex items-center gap-2 text-muted`} role="status">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Verifying the answer against its passages...
+          Checking sentences…
         </div>
       )
     }
@@ -50,7 +54,7 @@ export function VerificationSlot({ requested, verification, running, answer, fin
       <div role="alert" className="flex items-start gap-2 rounded-lg border border-v-partial/40 bg-v-partial/10 px-3 py-2 text-sm">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-vink-partial" aria-hidden="true" />
         <div>
-          <p className="font-medium text-vink-partial">Verification failed, the answer above is unaffected</p>
+          <p className="font-medium text-vink-partial">Could not run verification. The answer above is unaffected.</p>
           <p className="mt-0.5 text-muted">
             <span className="font-mono text-xs">{verification.code}</span>: {verification.message}
           </p>
@@ -60,14 +64,16 @@ export function VerificationSlot({ requested, verification, running, answer, fin
   }
   const picked = selected !== null ? verification.sentences[selected] : undefined
   return (
-    <div className="space-y-3 border-t border-border pt-4">
-      <OverallVerdict result={verification} />
-      <div>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Verified answer</h3>
-        <SentenceList answer={answer} sentences={verification.sentences} selected={selected} onSelect={setSelected} />
-        <p className="mt-2 text-xs text-muted">Select a sentence to see its claims and the source text behind them.</p>
-      </div>
-      {picked && <EvidenceView sentence={picked} />}
+    <div className="space-y-3 border-t border-border pt-4" role="status" aria-live="polite">
+      <OverallVerdict result={verification} showRunDetails={false} />
+      <details open={verification.verdict === 'fail'}>
+        <summary className="cursor-pointer text-sm font-medium">Sentence checks</summary>
+        <div className="mt-3 space-y-3">
+          <SentenceList answer={answer} sentences={verification.sentences} selected={selected} onSelect={setSelected} />
+          <p className="text-xs text-muted">Select a sentence to see its claims and the source text behind them.</p>
+          {picked && <EvidenceView sentence={picked} onSelectSource={onSelectSource} />}
+        </div>
+      </details>
     </div>
   )
 }

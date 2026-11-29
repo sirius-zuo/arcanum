@@ -16,7 +16,7 @@ const STATUS_TONE: Record<EvidenceVersionStatus, ChipTone> = {
 
 export const UNMATCHED_NOTICE = 'judge quote not found in source; showing the whole passage range'
 
-function EvidenceItem({ ev }: { ev: ClaimEvidence }) {
+function EvidenceItem({ ev, onSelectSource }: { ev: ClaimEvidence; onSelectSource?: (refId: string, trigger: HTMLButtonElement) => void }) {
   const [open, setOpen] = useState(true)
   return (
     <li className="rounded-lg border border-border bg-surface p-3">
@@ -45,6 +45,7 @@ function EvidenceItem({ ev }: { ev: ClaimEvidence }) {
       {ev.quote !== '' && (
         <blockquote className="mt-2 border-l-2 border-border pl-3 text-[13px] italic leading-relaxed text-muted">{ev.quote}</blockquote>
       )}
+      {onSelectSource && <button type="button" onClick={(event) => onSelectSource(ev.ref_id, event.currentTarget)} className="mt-2 min-h-6 rounded-md border border-border px-2 py-1 text-[11px] text-muted hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Open cited source</button>}
       {!ev.quote_matched && (
         <p className="mt-2 flex items-start gap-1.5 text-xs text-vink-partial">
           <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -69,7 +70,7 @@ function EvidenceItem({ ev }: { ev: ClaimEvidence }) {
   )
 }
 
-function ClaimBlock({ claim }: { claim: Claim }) {
+function ClaimBlock({ claim, onSelectSource }: { claim: Claim; onSelectSource?: (refId: string, trigger: HTMLButtonElement) => void }) {
   return (
     <li className="space-y-2">
       <div className="flex flex-wrap items-start gap-2">
@@ -87,7 +88,7 @@ function ClaimBlock({ claim }: { claim: Claim }) {
       {claim.evidence.length > 0 ? (
         <ul className="space-y-2 pl-3">
           {claim.evidence.map((ev, i) => (
-            <EvidenceItem key={`${ev.chunk_id}-${i}`} ev={ev} />
+            <EvidenceItem key={`${ev.chunk_id}-${i}`} ev={ev} onSelectSource={onSelectSource} />
           ))}
         </ul>
       ) : (
@@ -98,7 +99,7 @@ function ClaimBlock({ claim }: { claim: Claim }) {
 }
 
 /** The evidence behind one verified sentence: verdict, citations, claims and the highlighted source. */
-export function EvidenceView({ sentence }: { sentence: VerifiedSentence }) {
+export function EvidenceView({ sentence, onSelectSource }: { sentence: VerifiedSentence; onSelectSource?: (refId: string, trigger: HTMLButtonElement) => void }) {
   return (
     <section aria-label="Evidence for the selected sentence" className="space-y-3 rounded-card border border-border bg-surface-2/40 p-4">
       <p className="text-sm font-medium leading-relaxed">{sentence.text}</p>
@@ -128,7 +129,7 @@ export function EvidenceView({ sentence }: { sentence: VerifiedSentence }) {
       ) : (
         <ul className="space-y-4">
           {sentence.claims.map((c, i) => (
-            <ClaimBlock key={i} claim={c} />
+            <ClaimBlock key={i} claim={c} onSelectSource={onSelectSource} />
           ))}
         </ul>
       )}

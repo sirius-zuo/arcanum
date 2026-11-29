@@ -20,7 +20,7 @@ export interface RouteMeta {
   blurb: string
 }
 
-/** Rail order, which is also the tour order (spec 7). */
+/** Existing route metadata remains the source for labels, icons, tours and palette entries. */
 export const ROUTES: RouteMeta[] = [
   { path: '/', label: 'Overview', icon: LayoutDashboard, blurb: 'Health, sample corpus and a map of what Atlas demonstrates.' },
   { path: '/library', label: 'Library', icon: BookOpen, blurb: 'Documents, versions and ingestion progress.' },
@@ -33,6 +33,13 @@ export const ROUTES: RouteMeta[] = [
   { path: '/lab', label: 'Lab', icon: FlaskConical, blurb: 'Retrieval evaluation against a golden set.' },
   { path: '/admin', label: 'Admin', icon: Activity, blurb: 'Metrics, collections and housekeeping.' },
   { path: '/connect', label: 'Connect', icon: Plug, blurb: 'Use Atlas from your own tools over REST and MCP.' },
+]
+
+/** Presentation groups; ROUTES remains the authoritative route metadata registry. */
+export const ROUTE_GROUPS: { label: string; paths: string[] }[] = [
+  { label: 'Workspace', paths: ['/', '/ask', '/search', '/library'] },
+  { label: 'Analysis', paths: ['/context', '/verify', '/evidence', '/graph', '/lab'] },
+  { label: 'Operations', paths: ['/admin', '/connect'] },
 ]
 
 export function routeMeta(path: string): RouteMeta {

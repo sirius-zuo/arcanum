@@ -1,0 +1,41 @@
+.turn-card-container {
+  container-type: inline-size;
+  container-name: answer-turn;
+  overflow-wrap: anywhere;
+}
+
+.turn-reading-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.answer-copy {
+  max-width: 70ch;
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.turn-answer,
+.turn-source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container answer-turn (min-width: 900px) {
+  .turn-reading-grid:has(.turn-source) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .turn-source {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .turn-answer {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}

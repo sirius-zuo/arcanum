@@ -1,7 +1,6 @@
 import {
-  Command,
-  Compass,
-  Sparkles,
+  ArrowRight,
+  ChevronDown,
   Activity,
   BookOpen,
   Boxes,
@@ -18,20 +17,18 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
 import { useTerminalCount } from '../api/ingest'
-import { useApplyUpdate, useHealth, useLibrary, useLoadSamples } from '../api/library'
+import { useHealth, useLibrary, useLoadSamples } from '../api/library'
 import type { Bootstrap, DemoHealth, Library } from '../api/types'
 import { CapabilityCard } from '../components/CapabilityCard'
 import type { CapabilityStatus } from '../components/CapabilityCard'
-import { Card } from '../components/Card'
-import { ErrorState } from '../components/ErrorState'
 import { HealthChecklist } from '../components/HealthChecklist'
 import { HowItWorks } from '../components/HowItWorks'
 import { LoadCorpusButton } from '../components/LoadCorpusButton'
-import { Skeleton } from '../components/Skeleton'
 import { useBootstrap } from '../state/bootstrap'
 import { useOperations } from '../state/operations'
-import { useTour } from '../state/tour'
 
 interface Capability {
   title: string
@@ -92,101 +89,109 @@ const HOW_DEMO = [
   'GET /demo/samples',
   'GET /demo/library',
   'POST /demo/samples/load',
-  'POST /demo/samples/apply-update',
 ]
+
+const primary = 'inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg hover:opacity-90'
+const secondary = 'inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-surface-2'
 
 export default function OverviewPage() {
   const { data: boot } = useBootstrap()
   const health = useHealth()
   const library = useLibrary()
   const load = useLoadSamples()
-  const update = useApplyUpdate()
   const { ops } = useOperations()
-  const tour = useTour()
   const progress = useTerminalCount(ops.map((o) => o.operation_id))
+  const location = useLocation()
+  const healthDetails = useRef<HTMLDetailsElement>(null)
+  const requestedHealth = location.state?.focusHealth === true
+  useEffect(() => {
+    if (requestedHealth && healthDetails.current) {
+      healthDetails.current.open = true
+      healthDetails.current.querySelector('summary')?.focus()
+    }
+  }, [location.key, requestedHealth])
   const ctx: StatusContext = { boot, health: health.data, library: library.data }
+  const count = library.data?.documents.length
+  const stale = library.isError || health.isError
+
+  function collectionAction() {
+    if (stale) {
+      const failing = library.isError ? library : health
+      return <div role="alert" className="space-y-2 text-sm">
+        <p className="font-medium">{library.isError ? 'Collection could not be read' : 'Health could not be read'}</p>
+        <p className="break-words text-muted">{failing.error?.message}</p>
+        <button type="button" className={secondary} onClick={() => void failing.refetch()}>
+          {library.isError ? 'Retry collection' : 'Retry health check'}
+        </button>
+      </div>
+    }
+    if (health.data && !health.data.ready) {
+      return <p role="status" className="text-sm text-vink-partial">
+        {health.data.checks.find((check) => !check.ok)?.label ?? 'Atlas is not ready'}. See the health checks below.
+      </p>
+    }
+    if (!health.data || count === undefined) return <p role="status" className="text-sm text-muted">Checking collection…</p>
+    if (load.isPending || progress.done < progress.total) {
+      return <div className="flex flex-wrap items-center gap-3">
+        <Link to="/library" className={primary}>View ingestion <ArrowRight size={16} aria-hidden="true" /></Link>
+        <p role="status" className="text-sm text-muted">
+          {progress.total ? `${progress.done}/${progress.total} operations finished` : 'Submitting documents…'}
+        </p>
+      </div>
+    }
+    if (count === 0) {
+      return <LoadCorpusButton health={health.data} loading={load.isPending} trackedCount={0} onLoad={() => load.mutate()} />
+    }
+    return <div className="space-y-2">
+      {!boot?.features.generate && <p className="text-sm text-muted">Generation is unavailable for this collection.</p>}
+      <div className="flex flex-wrap gap-2">
+        {boot?.features.generate && <Link to="/ask" state={{ focusQuestion: true }} className={primary}>
+          Ask a question <ArrowRight size={16} aria-hidden="true" />
+        </Link>}
+        <Link to="/search" className={boot?.features.generate ? secondary : primary}><Search size={16} aria-hidden="true" />Search documents</Link>
+      </div>
+    </div>
+  }
 
   return (
-    <div className="space-y-10">
-      <section className="relative overflow-hidden rounded-card border border-border bg-surface px-8 py-10 shadow-soft animate-rise">
-        <div className="atlas-dots pointer-events-none absolute inset-y-0 right-0 w-1/2 opacity-70" aria-hidden="true" />
-        <div className="relative max-w-2xl">
-          <p className="mb-3 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-accent">
-            <span className="h-px w-6 bg-accent/60" aria-hidden="true" />
-            Atlas Knowledge Hub
-          </p>
-          <h1 className="text-[34px] font-semibold leading-[1.15] tracking-tight">Answers you can trace to the exact source.</h1>
-          <p className="mt-4 text-[15px] leading-relaxed text-muted">
-            Atlas runs the whole Arcanum stack against the documents of a fictional company: ingest, retrieve, generate with citations, verify every sentence and follow any claim back to the bytes it came from.
-          </p>
-          <div className="mt-7 flex flex-wrap items-start gap-4">
-            <LoadCorpusButton health={health.data} loading={load.isPending} trackedCount={ops.length} doneCount={progress.done} onLoad={() => load.mutate()} />
-            <button
-              type="button"
-              onClick={tour.start}
-              disabled={tour.steps.length === 0}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium transition hover:shadow-soft disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Compass className="h-4 w-4" aria-hidden="true" />
-              Start the guided tour
-            </button>
-            <button
-              type="button"
-              onClick={() => update.mutate()}
-              disabled={!health.data?.ready || update.isPending || docCount(ctx) === 0}
-              title={docCount(ctx) === 0 ? 'Load the sample corpus first' : undefined}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium transition hover:shadow-soft disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              Apply policy update
-            </button>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[28px] font-semibold tracking-tight">Overview</h1>
+        <HowItWorks arcanum={HOW_ARCANUM} demo={HOW_DEMO} />
+      </header>
+      <section aria-labelledby="collection-title" className="rounded-card border border-border bg-surface p-5 shadow-soft sm:p-8">
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="mb-1 text-sm text-muted">Collection</p>
+            <h2 id="collection-title" className="break-words text-2xl font-semibold tracking-tight">{boot?.collection ?? library.data?.collection ?? 'Loading…'}</h2>
+            {count !== undefined && <p className="mt-1 text-sm text-muted">{count} {count === 1 ? 'document' : 'documents'}{library.isError && ' · last known count'}</p>}
           </div>
-          {load.isError && <p role="alert" className="mt-3 text-sm text-v-unsupported">{load.error.message}</p>}
-          {update.isError && <p role="alert" className="mt-3 text-sm text-v-unsupported">{update.error.message}</p>}
-          <p className="mt-6 flex items-center gap-1.5 text-xs text-muted">
-            <Command className="h-3 w-3" aria-hidden="true" />
-            Press <kbd className="rounded border border-border px-1 font-mono text-[10px]">Ctrl</kbd> or
-            <kbd className="rounded border border-border px-1 font-mono text-[10px]">Cmd</kbd>
-            <kbd className="rounded border border-border px-1 font-mono text-[10px]">K</kbd> to jump anywhere.
-          </p>
+          <Link to="/library" className={secondary}><BookOpen size={16} aria-hidden="true" />Library</Link>
         </div>
+        {collectionAction()}
+        {load.isError && <p role="alert" className="mt-3 text-sm text-vink-unsupported">{load.error.message}</p>}
       </section>
-
-      <section aria-labelledby="health-title" className="animate-rise">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 id="health-title" className="text-base font-semibold">
-            Health
-          </h2>
-          <HowItWorks arcanum={HOW_ARCANUM} demo={HOW_DEMO} />
+      <details ref={healthDetails} open={health.data && !health.data.ready || requestedHealth}
+        className="group scroll-mt-24 rounded-card border border-border bg-surface">
+        <summary className="flex min-h-14 cursor-pointer list-none flex-wrap items-center gap-3 px-5 py-3">
+          <Activity size={18} aria-hidden="true" className="text-muted" />
+          <span className="font-semibold">System health</span>
+          <span className="ml-auto text-sm text-muted">{health.isError ? 'Unavailable' : health.data?.ready ? 'Ready' : health.data ? 'Needs attention' : 'Checking…'}</span>
+          <ChevronDown size={16} aria-hidden="true" className="text-muted group-open:rotate-180" />
+        </summary>
+        <div className="border-t border-border px-5 py-2">
+          {health.data ? <HealthChecklist checks={health.data.checks} /> : <p className="py-2 text-sm text-muted">{health.isError ? health.error.message : 'Checking service readiness…'}</p>}
         </div>
-        <Card className="px-5 py-2">
-          {health.isError ? (
-            <div className="py-3">
-              <ErrorState title="Health could not be read" message={health.error.message} fix="cargo run   # in examples/atlas-knowledge-hub" />
-            </div>
-          ) : health.data ? (
-            <HealthChecklist checks={health.data.checks} />
-          ) : (
-            <div className="space-y-4 py-4" aria-busy="true">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-5 w-full" />
-              ))}
-            </div>
-          )}
-        </Card>
-      </section>
-
-      <section aria-labelledby="map-title" className="animate-rise">
-        <h2 id="map-title" className="text-base font-semibold">
-          What Atlas demonstrates
-        </h2>
-        <p className="mb-4 mt-1 text-sm text-muted">Every card links to the page where that capability runs for real.</p>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {CAPABILITIES.map((c) => (
-            <CapabilityCard key={c.title} title={c.title} description={c.description} to={c.to} icon={c.icon} status={c.status(ctx)} />
-          ))}
+      </details>
+      <details className="group border-t border-border pt-2">
+        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 font-semibold">
+          Explore capabilities <ChevronDown size={16} aria-hidden="true" className="text-muted group-open:rotate-180" />
+        </summary>
+        <div className="grid gap-4 pt-2 sm:grid-cols-2 xl:grid-cols-3">
+          {CAPABILITIES.map((c) => <CapabilityCard key={c.title} title={c.title} description={c.description}
+            to={c.to} icon={c.icon} status={c.status(ctx)} />)}
         </div>
-      </section>
+      </details>
     </div>
   )
 }

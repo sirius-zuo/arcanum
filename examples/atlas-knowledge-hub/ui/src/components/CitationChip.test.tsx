@@ -43,7 +43,7 @@ describe('CitationChip', () => {
     expect(tip).toHaveTextContent('v3')
     expect(tip).toHaveTextContent('120-480')
     fireEvent.click(btn)
-    expect(onSelect).toHaveBeenCalledWith('P1')
+    expect(onSelect).toHaveBeenCalledWith('P1', btn)
   })
 
   it('is_reachable_by_keyboard_through_the_tooltip_description', () => {
@@ -52,5 +52,16 @@ describe('CitationChip', () => {
     expect(btn.tagName).toBe('BUTTON')
     const tip = screen.getByRole('tooltip')
     expect(btn.getAttribute('aria-describedby')).toBe(tip.id)
+  })
+
+  it('opens an unknown citation explanation on tap and dismisses it with Escape', () => {
+    render(<CitationChip refId="P9" onSelect={() => {}} />)
+    const btn = screen.getByRole('button')
+    const tip = screen.getByRole('tooltip')
+    expect(tip).toHaveClass('sr-only')
+    fireEvent.click(btn)
+    expect(tip).not.toHaveClass('sr-only')
+    fireEvent.keyDown(btn, { key: 'Escape' })
+    expect(tip).toHaveClass('sr-only')
   })
 })
