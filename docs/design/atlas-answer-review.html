@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask · Atlas design preview</title>
+<style>
+  :root {color-scheme:light dark; --bg:#f7f7f8;--paper:#fff;--ink:#18181b;--soft:#535360;--line:#d9d9e0;--accent:#4940c9;--tint:#efedff;--warn:#774700;--warn-bg:#fff1d5}
+  @media(prefers-color-scheme:dark){:root{--bg:#101013;--paper:#1a1a20;--ink:#f4f4f7;--soft:#b2b2c0;--line:#45454f;--accent:#bcb9ff;--tint:#302d4d;--warn:#ffdc92;--warn-bg:#3a3020}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  header{background:var(--paper);border-bottom:1px solid var(--line)}
+  .bar,main{max-width:1120px;margin:auto;padding:0 clamp(16px,4vw,56px)}
+  .bar,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .bar{min-height:60px;justify-content:space-between;padding-block:10px}
+  .brand{display:inline-flex;align-items:center;gap:10px;font-weight:680}
+  .mark{display:inline-grid;place-items:center;color:white;background:#4f46e5;border-radius:8px;width:32px;height:32px;font-size:21px}
+  .meta,.eyebrow,summary,small{color:var(--soft);font-size:14px}
+  main{padding-block:clamp(24px,5vw,64px)}
+  h1,h2,h3,p,blockquote{margin:0}
+  h1{font-size:clamp(30px,4vw,44px);letter-spacing:-.045em;line-height:1.15;margin:4px 0 24px}
+  h2{font-size:21px;line-height:1.35;letter-spacing:-.025em}
+  h3{font-size:17px}
+  .frame{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:clamp(16px,3vw,30px);min-width:0}
+  .question{max-width:720px}
+  .prompt{margin:10px 0 22px;font-size:clamp(18px,2vw,24px);line-height:1.45}
+  .toolbar{border-top:1px solid var(--line);padding-top:14px;justify-content:space-between}
+  button,summary,label{cursor:pointer}
+  button{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:14px;min-height:36px;padding:4px 12px}
+  .primary{background:#4f46e5;border-color:#4f46e5;color:white;font-weight:600}
+  .cite{color:var(--accent);background:var(--tint);border:0;min-height:28px;font:600 13px ui-monospace,monospace;vertical-align:middle}
+  label{display:flex;align-items:center;gap:6px;font-size:14px;min-height:36px}
+  input{width:16px;height:16px;accent-color:#4f46e5}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+  .grid{display:grid;align-items:start;gap:16px}
+  #result{container-type:inline-size}
+  @container(min-width:900px){.grid:has(#source:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(280px,36%)}}
+  .answer{font-size:18px;line-height:1.65;max-width:68ch;margin:18px 0}
+  .summary{padding:12px 0;border-top:1px solid var(--line);font-weight:550}
+  summary{min-height:36px;padding:6px 0;font-weight:500}
+  .source-head,.result-head{justify-content:space-between}
+  .tag{background:var(--warn-bg);color:var(--warn);padding:2px 7px;border-radius:4px;font-size:13px}
+  .quote{border-left:3px solid var(--accent);padding:8px 14px;margin:16px 0;background:var(--tint);font-size:16px}
+  .mono{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
+  .foot{margin-top:20px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="bar"><div class="brand"><span aria-hidden="true" class="mark">⊕</span>Atlas Knowledge Hub</div><span class="meta">Design preview · fixed policy example</span></div></header>
+<main>
+  <p class="eyebrow">Collection / Halcyon</p>
+  <h1>Ask</h1>
+  <section id="question" class="frame question" aria-labelledby="question-label">
+    <h2 id="question-label">Question</h2>
+    <p class="prompt">How often did version 1 require employees to rotate passwords?</p>
+    <div class="toolbar row"><label><input type="checkbox" id="verify"> Verify answer</label><button class="primary" id="ask">Ask</button></div>
+  </section>
+  <section id="result" hidden aria-label="Example answer">
+    <p class="eyebrow">Question</p><p class="prompt">How often did version 1 require employees to rotate passwords?</p>
+    <div class="grid">
+      <article class="frame">
+        <div class="row result-head"><h2 id="answer-heading" tabindex="-1">Answer</h2><small>Example response</small></div>
+        <p class="answer">Version 1 required employees to rotate passwords every 90 days. <button class="cite" id="ref" aria-label="P1, open cited passage" aria-controls="source" aria-expanded="false">P1</button></p>
+        <p class="summary" id="status"></p>
+        <details id="checks" hidden><summary>Sentence check</summary><p>The example judge found support for the 90-day interval in P1.</p></details>
+        <details><summary>Run details</summary><p class="meta">Answer mode · example fixture</p></details>
+      </article>
+      <aside id="source" class="frame" hidden aria-labelledby="source-heading">
+        <div class="source-head row"><h2 id="source-heading" tabindex="-1">Cited passage · P1</h2><button id="close" aria-label="Close cited passage">Close</button></div>
+        <h3 style="margin-top:18px">Security policy</h3>
+        <div class="row"><span class="mono">Version 1</span><span class="tag">Superseded</span></div>
+        <blockquote class="quote">Password rotation is required every 90 days for all employee accounts.</blockquote>
+        <p class="meta">Passwords · security-policy.md</p>
+        <details><summary>Source details</summary><p class="mono">UTF-8 bytes [583, 653)</p></details>
+      </aside>
+    </div>
+    <button class="foot" id="reset">Return to example question</button>
+  </section>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id)
+  const ref = byId('ref')
+  const source = byId('source')
+
+  function setSource(open) {
+    source.hidden = !open
+    ref.setAttribute('aria-expanded', String(open))
+    byId(open ? 'source-heading' : 'ref').focus()
+  }
+
+  byId('ask').addEventListener('click', () => {
+    const checked = byId('verify').checked
+    byId('checks').hidden = !checked
+    byId('status').textContent = checked ? 'Verification passed · 1 supported sentence' : 'Verification was off'
+    byId('question').hidden = true
+    byId('result').hidden = false
+    byId('answer-heading').focus()
+  })
+  ref.addEventListener('click', () => setSource(source.hidden))
+  byId('close').addEventListener('click', () => setSource(false))
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !source.hidden) setSource(false)
+  })
+  byId('reset').addEventListener('click', () => {
+    source.hidden = true
+    ref.setAttribute('aria-expanded', 'false')
+    document.querySelectorAll('details').forEach((item) => { item.open = false })
+    byId('result').hidden = true
+    byId('question').hidden = false
+    byId('ask').focus()
+  })
+</script>
+</body>
+</html>
