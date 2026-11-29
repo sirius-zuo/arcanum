@@ -82,6 +82,7 @@
   }
   body {
     @apply bg-bg text-text;
+    line-height: 1.5;
     background-image: radial-gradient(
       900px 420px at 70% -120px,
       rgb(var(--glow) / 0.08),
@@ -97,6 +98,9 @@
     outline-offset: 2px;
     border-radius: 6px;
   }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
   ::selection {
     background: rgb(var(--accent) / 0.25);
   }
@@ -105,6 +109,35 @@
   pre {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
   }
+}
+
+.atlas-desktop-rail { display: none; }
+.atlas-menu-trigger { display: inline-flex; }
+.atlas-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  background: rgb(9 9 11 / 0.52);
+}
+.atlas-menu-panel { max-height: 100dvh; }
+.atlas-skip-link {
+  position: fixed;
+  left: 1rem;
+  top: 1rem;
+  z-index: 60;
+  transform: translateY(-200%);
+  border-radius: 0.5rem;
+  background: rgb(var(--surface));
+  padding: 0.75rem 1rem;
+  color: rgb(var(--text));
+  box-shadow: var(--shadow-lift);
+}
+.atlas-skip-link:focus { transform: translateY(0); }
+
+@media (min-width: 1200px) {
+  .atlas-desktop-rail { display: flex; }
+  .atlas-menu-trigger, .atlas-menu-backdrop { display: none; }
 }
 
 @layer components {

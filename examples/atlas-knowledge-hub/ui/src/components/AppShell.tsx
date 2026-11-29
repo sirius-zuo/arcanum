@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Outlet } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Outlet, useLocation } from 'react-router-dom'
 import { Rail } from './Rail'
 import { TopBar } from './TopBar'
 import { ErrorState } from './ErrorState'
@@ -23,7 +23,7 @@ function initialCollapsed(): boolean {
   const stored = safeGet(KEY)
   if (stored === '1') return true
   if (stored === '0') return false
-  return typeof window !== 'undefined' && window.innerWidth < 1280
+  return false
 }
 
 /** Palette actions that need app state; routes are added by the palette itself. */
@@ -51,7 +51,58 @@ function AppCommandPalette() {
 
 export function AppShell() {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const appSurfaceRef = useRef<HTMLDivElement>(null)
+  const focusHeadingAfterMenuNav = useRef(false)
+  const location = useLocation()
+  const previousPath = useRef(location.pathname)
   const { error, retry } = useBootstrap()
+
+  useEffect(() => {
+    const surface = appSurfaceRef.current
+    if (menuOpen) surface?.setAttribute('inert', '')
+    else surface?.removeAttribute('inert')
+    return () => surface?.removeAttribute('inert')
+  }, [menuOpen])
+
+  useEffect(() => {
+    if (previousPath.current === location.pathname) return
+    previousPath.current = location.pathname
+    setMenuOpen(false)
+    if (!focusHeadingAfterMenuNav.current) return
+    focusHeadingAfterMenuNav.current = false
+    let observer: MutationObserver | undefined
+    let timeout: number | undefined
+    const focusHeading = () => {
+      const heading = document.querySelector<HTMLElement>('#main-content h1')
+      if (!heading) return false
+      if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1
+      heading.focus()
+      observer?.disconnect()
+      if (timeout) window.clearTimeout(timeout)
+      return true
+    }
+    requestAnimationFrame(() => {
+      if (focusHeading()) return
+      observer = new MutationObserver(() => focusHeading())
+      const main = document.querySelector('#main-content')
+      if (main) observer.observe(main, { childList: true, subtree: true })
+      timeout = window.setTimeout(() => observer?.disconnect(), 3000)
+    })
+    return () => { observer?.disconnect(); if (timeout) window.clearTimeout(timeout) }
+  }, [location.pathname])
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(min-width: 1200px)')
+    const closeOnDesktop = (event: MediaQueryListEvent | MediaQueryList) => {
+      if (event.matches) setMenuOpen(false)
+    }
+    closeOnDesktop(media)
+    media.addEventListener('change', closeOnDesktop)
+    return () => media.removeEventListener('change', closeOnDesktop)
+  }, [])
 
   const toggle = () =>
     setCollapsed((c) => {
@@ -59,18 +110,36 @@ export function AppShell() {
       return !c
     })
 
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false)
+    requestAnimationFrame(() => menuTriggerRef.current?.focus())
+  }, [])
+
+  const selectMenuDestination = (path: string) => {
+    focusHeadingAfterMenuNav.current = true
+    setMenuOpen(false)
+    if (path === location.pathname) {
+      requestAnimationFrame(() => {
+        const heading = document.querySelector<HTMLElement>('#main-content h1')
+        if (heading) { if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1; heading.focus() }
+        focusHeadingAfterMenuNav.current = false
+      })
+    }
+  }
+
   return (
     <OperationsProvider>
     <IngestEventsProvider>
     <CommandActionsProvider>
     <TourProvider>
     <InspectorProvider>
-    <div className="flex min-h-screen">
-      <Rail collapsed={collapsed} onToggle={toggle} />
-      <div className="min-w-0 flex-1">
-        <TopBar />
+    <div className="flex min-h-screen w-full">
+      <a href="#main-content" className="atlas-skip-link" tabIndex={menuOpen ? -1 : undefined}>Skip to main content</a>
+      <Rail collapsed={collapsed} onToggle={toggle} menuOpen={menuOpen} onClose={closeMenu} onDestinationSelect={selectMenuDestination} currentPath={location.pathname} />
+      <div ref={appSurfaceRef} className="min-w-0 flex-1">
+        <TopBar onMenu={() => setMenuOpen(true)} menuOpen={menuOpen} menuTriggerRef={menuTriggerRef} />
         <TourOverlay />
-        <main className="mx-auto w-full max-w-[1200px] px-8 py-10">
+        <main id="main-content" className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-8 sm:py-10">
           {error ? (
             <ErrorState
               title="Atlas could not reach its server"

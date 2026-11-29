@@ -5,10 +5,8 @@ import { VerdictChip } from './VerdictChip'
 
 const ORDER: Verdict[] = ['supported', 'uncited_supported', 'partial', 'miscited', 'unsupported', 'no_claim']
 
-const tokens = (n: number | null) => (n === null ? 'not reported' : String(n))
-
-/** Pass or fail banner, the six counts, judge usage and the judge's name. */
-export function OverallVerdict({ result }: { result: VerifyResponse }) {
+/** Verification result banner and the six sentence verdict counts. */
+export function OverallVerdict({ result, showRunDetails = true }: { result: VerifyResponse; showRunDetails?: boolean }) {
   const pass = result.verdict === 'pass'
   const Icon = pass ? CheckCircle2 : XCircle
   const tone = pass ? 'border-v-supported/40 bg-v-supported/10 text-vink-supported' : 'border-v-unsupported/40 bg-v-unsupported/10 text-vink-unsupported'
@@ -17,13 +15,10 @@ export function OverallVerdict({ result }: { result: VerifyResponse }) {
       <div className="flex flex-wrap items-center gap-3">
         <span className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-semibold ${tone}`}>
           <Icon className="h-4 w-4" aria-hidden="true" />
-          {pass ? 'Verified: pass' : 'Verified: fail'}
+          {pass ? 'Verification passed' : 'Answer failed verification'}
         </span>
         <span className="text-sm text-muted">{summarize(result.counts).label}</span>
-        {result.strict_citations && <span className="text-xs text-muted">strict citations on: miscited and uncited sentences also fail</span>}
-        <span className="ml-auto font-mono text-[11px] text-muted">
-          judge {result.judge.name} ({result.judge.model})
-        </span>
+        <span className="text-xs text-muted">Strict citations {result.strict_citations ? 'on' : 'off'}{result.strict_citations ? ': miscited and uncited sentences also fail' : ''}</span>
       </div>
       <ul className="flex flex-wrap gap-1.5" aria-label="Counts by verdict">
         {ORDER.map((v) => (
@@ -32,17 +27,13 @@ export function OverallVerdict({ result }: { result: VerifyResponse }) {
           </li>
         ))}
       </ul>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-        <span>
-          judge calls <span className="font-mono text-text">{result.usage.judge_calls}</span>
-        </span>
-        <span>
-          tokens in <span className="font-mono text-text">{tokens(result.usage.input_tokens)}</span>
-        </span>
-        <span>
-          out <span className="font-mono text-text">{tokens(result.usage.output_tokens)}</span>
-        </span>
-      </p>
+      {showRunDetails && (
+        <details className="text-sm text-muted">
+          <summary className="min-h-8 cursor-pointer">Run details</summary>
+          <p className="break-words">Judge {result.judge.name} ({result.judge.model}) · {result.usage.judge_calls} calls</p>
+          <p>Tokens in {result.usage.input_tokens ?? 'unavailable'} · out {result.usage.output_tokens ?? 'unavailable'}</p>
+        </details>
+      )}
       {result.passages_unavailable.length > 0 && (
         <p className="flex items-start gap-1.5 text-xs text-vink-partial">
           <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />

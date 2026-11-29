@@ -35,6 +35,24 @@ function mount(b: Bootstrap, props: Partial<Parameters<typeof AskForm>[0]> = {})
 describe('AskForm', () => {
   beforeEach(() => sessionStorage.clear())
 
+  it('exposes verification and defers settings and examples', () => {
+    mount(boot())
+    expect(screen.getByText('Question')).toBeVisible()
+    expect(screen.getByText('Answer settings').closest('details')).not.toHaveAttribute('open')
+    expect(screen.getByText('Example questions').closest('details')).not.toHaveAttribute('open')
+    expect(screen.getByRole('checkbox', { name: 'Verify answer' })).toBeVisible()
+  })
+
+  it('keeps Enter for a newline and submits once with the shortcut', () => {
+    const { onSubmit } = mount(boot())
+    const input = screen.getByRole('textbox', { name: 'Question' })
+    fireEvent.change(input, { target: { value: 'Which version?' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })).toBe(false)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
   it('prefill_is_consumed_once', () => {
     sessionStorage.setItem(ASK_PREFILL_KEY, 'What is the remote policy?')
     const first = mount(boot())
@@ -56,6 +74,7 @@ describe('AskForm', () => {
   it('sends_a_non_default_generator_and_summarize_mode', () => {
     const { onSubmit } = mount(boot())
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'the roadmap' } })
+    fireEvent.click(screen.getByText('Answer settings'))
     fireEvent.change(screen.getByLabelText('Generator'), { target: { value: 'smart' } })
     fireEvent.click(screen.getByRole('radio', { name: /summarize/i }))
     fireEvent.click(screen.getByRole('button', { name: /summarize/i }))
@@ -70,12 +89,14 @@ describe('AskForm', () => {
 
   it('shows_the_judge_read_only_and_points_to_the_verify_lab', () => {
     mount(boot())
+    fireEvent.click(screen.getByText('Answer settings'))
     expect(screen.getByText(/judge: local/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /verify lab/i })).toBeInTheDocument()
   })
 
   it('example_chips_fill_the_question_including_the_multi_hop_one', () => {
     mount(boot())
+    fireEvent.click(screen.getByText('Example questions'))
     fireEvent.click(screen.getByRole('button', { name: 'Who is the on-call lead for the team that owns the navigation stack?' }))
     expect(screen.getByLabelText('Question')).toHaveValue('Who is the on-call lead for the team that owns the navigation stack?')
   })

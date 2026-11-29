@@ -1,13 +1,13 @@
 import { AlertTriangle, Library, Square } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useId, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import './turn-reading.css'
 import { Link } from 'react-router-dom'
 import type { GenerateMode, VerificationOutcome } from '../api/types'
 import type { AskState } from '../state/ask'
 import { verifyUnavailableMessage } from '../state/ask'
 import { AnswerStream } from './AnswerStream'
 import { Card } from './Card'
-import { Chip } from './Chip'
 import { ErrorState } from './ErrorState'
 import { PassagePanel } from './PassagePanel'
 import type { PassageTarget } from './PassagePanel'
@@ -27,6 +27,7 @@ export interface VerificationRenderArgs {
   running: boolean
   answer: string
   state: AskState
+  onSelectSource: (refId: string, trigger: HTMLButtonElement) => void
 }
 
 interface TurnCardProps {
@@ -51,39 +52,42 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 export function TurnCard({ meta, state, renderVerification }: TurnCardProps) {
-  const idPrefix = useId()
   const [target, setTarget] = useState<PassageTarget | null>(null)
   const passages = state.context?.passages ?? []
+  const selectedPassage = target && passages.find((p) => p.ref_id === target.refId)
   const streaming = state.phase === 'streaming'
   const answering = streaming && state.outcome === null
   const outcome = state.outcome
+  const evidenceForTarget = state.verification?.status === 'ok' && target
+    ? state.verification.sentences.flatMap((sentence) => sentence.claims.flatMap((claim) => claim.evidence)).filter((item) => item.ref_id === target.refId)
+    : []
 
-  const cited = useMemo(() => {
-    const ids = new Set<string>()
-    for (const c of outcome?.citations ?? []) ids.add(c.ref_id)
-    if (!outcome) for (const m of state.answer.matchAll(/P\d{1,3}/g)) ids.add(m[0])
-    return ids
-  }, [outcome, state.answer])
+  const cited = useMemo(() => new Set((outcome?.citations ?? []).map((c) => c.ref_id)), [outcome])
 
-  const select = (refId: string) => {
-    setTarget((t) => ({ refId, tick: (t?.tick ?? 0) + 1 }))
+  const select = (refId: string, trigger: HTMLElement) => {
+    setTarget((t) => ({ refId, trigger, tick: (t?.tick ?? 0) + 1 }))
   }
 
   const verifyBlocked = verifyUnavailableMessage(state, meta.verify)
   const failedBeforeStart = state.phase === 'error' && state.context === null && state.answer === ''
-  const verification = (renderVerification ?? ((a) => <VerificationSlot requested={a.requested} verification={a.verification} running={a.running} answer={a.answer} finished={outcome !== null} stopped={state.stopped} />))({
+  const selectEvidenceSource = (refId: string, trigger: HTMLButtonElement) => {
+    if (passages.some((passage) => passage.ref_id === refId)) select(refId, trigger)
+  }
+  const verification = (renderVerification ?? ((a) => <VerificationSlot requested={a.requested} verification={a.verification} running={a.running} answer={a.answer} finished={outcome !== null || state.stopped || state.phase === 'error'} stopped={state.stopped} onSelectSource={a.onSelectSource} />))({
     requested: meta.verify,
     verification: state.verification,
     running: streaming && outcome !== null,
     answer: state.answer,
     state,
+    onSelectSource: selectEvidenceSource,
   })
 
   return (
-    <article className="space-y-3 animate-rise" aria-label={`Question: ${meta.question}`}>
-      <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[15px] text-accent-fg shadow-soft">{meta.question}</p>
-      </div>
+    <article className="turn-card-container space-y-3 animate-rise" aria-label={`Question: ${meta.question}`}>
+      <header className="space-y-1">
+        <p className="text-xs font-medium uppercase tracking-wide text-muted">Question</p>
+        <h2 className="break-words text-lg font-semibold leading-snug text-text">{meta.question}</h2>
+      </header>
 
       {failedBeforeStart ? (
         <ErrorState
@@ -92,15 +96,18 @@ export function TurnCard({ meta, state, renderVerification }: TurnCardProps) {
           fix={verifyBlocked ? 'Turn off Verify answer to ask without a judge.' : undefined}
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <Card className="min-w-0 space-y-4 p-5">
+        <>
+        <div className="turn-reading-grid">
+          <Card className="turn-answer min-w-0 space-y-4 p-5">
+            <h3 className="text-base font-semibold text-text">Answer</h3>
             {state.answer === '' && streaming ? (
               <p className="text-sm text-muted" role="status">
-                {state.context ? 'Waiting for the first token...' : 'Retrieving passages...'}
+                {state.context ? 'Generating answer…' : 'Retrieving passages…'}
               </p>
             ) : (
               <AnswerStream text={state.answer} streaming={answering} passages={passages} onSelect={select} />
             )}
+            {answering && state.answer !== '' && <p className="text-xs text-muted" role="status">Generating answer…</p>}
 
             {state.stopped && outcome === null && (
               <p className="flex items-center gap-1.5 text-xs text-muted">
@@ -145,31 +152,49 @@ export function TurnCard({ meta, state, renderVerification }: TurnCardProps) {
               </p>
             )}
 
-            {(outcome || state.ttft !== null || streaming) && (
-              <div role="group" aria-label="Outcome" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border pt-3 text-xs">
-                {outcome && (
-                  <>
-                    <Chip tone={outcome.status === 'ok' ? 'supported' : 'neutral'}>{outcome.status}</Chip>
+            {verification}
+
+            {(outcome || state.ttft !== null || streaming || state.verification?.status === 'ok') && (
+              <details className="border-t border-border pt-3 text-xs">
+                <summary className="cursor-pointer font-medium text-muted">Run details</summary>
+                <div role="group" aria-label="Run details" className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                  {outcome && <>
+                    <Stat label="generation" value={outcome.status} />
                     <Stat label="stop" value={outcome.stop_reason} />
                     <Stat label="tokens in" value={String(outcome.usage.input_tokens ?? '-')} />
                     <Stat label="out" value={String(outcome.usage.output_tokens ?? '-')} />
                     <Stat label="generator" value={`${outcome.generator.name} (${outcome.generator.model})`} />
-                  </>
-                )}
-                <Stat label="first token" value={formatMs(state.ttft)} />
-                <Stat label="elapsed" value={formatMs(state.elapsed)} />
-              </div>
+                  </>}
+                  {state.verification?.status === 'ok' && <>
+                    <Stat label="judge" value={`${state.verification.judge.name} (${state.verification.judge.model})`} />
+                    <Stat label="judge calls" value={String(state.verification.usage.judge_calls)} />
+                    <Stat label="judge tokens in" value={String(state.verification.usage.input_tokens ?? '-')} />
+                    <Stat label="judge tokens out" value={String(state.verification.usage.output_tokens ?? '-')} />
+                  </>}
+                  <Stat label="first token" value={formatMs(state.ttft)} />
+                  <Stat label="elapsed" value={formatMs(state.elapsed)} />
+                </div>
+              </details>
             )}
-
-            {verification}
           </Card>
 
-          {state.context ? (
-            <PassagePanel passages={passages} cited={cited} target={target} idPrefix={idPrefix} />
-          ) : (
-            streaming && <div className="skeleton relative h-40 overflow-hidden rounded-lg bg-surface-2" aria-hidden="true" />
+          {target && selectedPassage && (
+            <div className="turn-source"><PassagePanel passage={selectedPassage} target={target} evidence={evidenceForTarget} onClose={() => setTarget(null)} /></div>
           )}
         </div>
+        {state.context && passages.length > 0 && (
+          <details className="mt-3 rounded-lg border border-border bg-surface px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium">All passages ({passages.length})</summary>
+            <ol className="mt-3 space-y-2">
+              {passages.map((passage) => <li key={passage.ref_id} className="rounded-lg border border-border bg-surface-2/50 p-3">
+                <p className="font-mono text-xs font-semibold">{passage.ref_id} · {passage.source_uri} · v{passage.version_num}{cited.has(passage.ref_id) ? ' · cited' : ''}</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{passage.text}</p>
+                <p className="mt-1 font-mono text-[11px] text-muted">strategies {passage.strategies.join(', ')} · bytes {passage.offset_start}-{passage.offset_end}</p>
+              </li>)}
+            </ol>
+          </details>
+        )}
+        </>
       )}
     </article>
   )

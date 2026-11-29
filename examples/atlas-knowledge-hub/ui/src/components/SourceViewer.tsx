@@ -78,6 +78,7 @@ export function SourceText({ text, start, end, contextLines = 3, whole = false, 
 }
 
 interface SourceViewerProps {
+  showVersionStatus?: boolean
   documentId: string
   version: number
   start: number
@@ -86,7 +87,7 @@ interface SourceViewerProps {
 }
 
 /** Loads the canonical text of a document version and highlights an evidence byte range in it. */
-export function SourceViewer({ documentId, version, start, end, contextLines }: SourceViewerProps) {
+export function SourceViewer({ documentId, version, start, end, contextLines, showVersionStatus = true }: SourceViewerProps) {
   const q = useSourceText(documentId, version)
   const [whole, setWhole] = useState(false)
 
@@ -97,12 +98,14 @@ export function SourceViewer({ documentId, version, start, end, contextLines }: 
     const gone = q.error instanceof ApiError && q.error.status === 404
     return (
       <p role="alert" className="rounded-lg border border-v-partial/40 bg-v-partial/10 px-3 py-2 text-xs text-vink-partial">
+        <span className="block">Version status unavailable.</span>
         {gone ? 'The source text for this version is no longer available.' : `Could not load the source text: ${q.error.message}`}
       </p>
     )
   }
   return (
     <div>
+      {showVersionStatus && <p className="mb-2 text-xs text-muted">Version status: {q.data.status}</p>}
       <SourceText text={q.data.text} start={start} end={end} contextLines={contextLines} whole={whole} label={`Source text, ${q.data.source_uri} v${version}`} />
       <button type="button" onClick={() => setWhole((w) => !w)} className="mt-1 text-[11px] text-muted underline-offset-2 hover:text-text hover:underline">
         {whole ? 'Show less context' : 'Show whole document'}
