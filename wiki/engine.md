@@ -143,7 +143,7 @@ adds: it implements `IngestionDepsOverrideResolver` by holding
 spawned `IngestionWorker` via `.with_resolver(...)`.
 
 The builder also carries `named_enrichers`/`additional_embedders`
-(`.named_enricher(...)`/`.additional_embedder(...)`) and
+(`.named_enricher(...)`/`.embedding_replica(...)`) and
 `experiment_store`, all no-ops/absent by default (see Runtime Flows).
 
 ### ContextService
@@ -495,16 +495,12 @@ Newest first.
 - **Ref**: 2026-10-02, commit 1ba0dd3.
 
 ### Enrichment routing and embedding parallelism/health wired into `build()`; `MonitoredEmbedder` sits inside the cache wrap
-- **Decision**: `.named_enricher(...)` plus `EnrichmentConfig`'s
-  per-intent fields build an `EnrichmentDispatcher` routing
-  `ContextPrefix`/`ExtractEntities`/`Summarize`/`Caption` to named
-  providers (unknown name, or a named intent with no default enricher
-  set, is a hard `Config` error). `.additional_embedder(...)` builds an
-  `EmbeddingParallelismRouter` across `[primary, ...additional]`,
-  validated unconditionally. `MonitoredEmbedder` wraps the
-  composed/routed embedder, and `CachingEmbedder` (when
-  `cache_redis_url` is set) wraps `MonitoredEmbedder`: the monitor sits
-  *inside* the cache.
+- **Decision**: The active profile supplies the default enricher and
+  intent-specific bindings to `EnrichmentDispatcher`. Hosts can replace
+  a named catalog slot with `.named_enricher(...)`. Embedding replicas
+  registered with `.embedding_replica(...)` must serve the primary’s
+  embedding identity. `MonitoredEmbedder` wraps the routing client inside
+  any persistent embedding cache, so cache hits leave provider metrics alone.
 - **Context**: PR #55's body: "It sits inside the cache wrap
   (`CachingEmbedder(MonitoredEmbedder(router))`) so cache hits don't
   pollute provider health stats — a deliberate deviation from the

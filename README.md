@@ -390,9 +390,6 @@ Pick `token_budget` as the room your prompt has left after the system prompt, th
 default_token_budget = 4000   # used when a request omits token_budget
 default_candidate_k  = 50     # candidates per strategy when a request omits candidate_k
 rewrite_max_messages = 6      # most recent messages sent to the query rewriter
-
-[enrichment]
-rewrite_query_provider = "ollama-small"   # optional: route rewriting to a named enricher
 ```
 
 ---
@@ -410,7 +407,7 @@ Generate needs the chunk registry (the same requirement as Context) and at least
 | `collection_id` | required | Collection to search; the caller must have access |
 | `mode` | `answer` | `answer` or `summarize` |
 | `query` / `messages` | | Exactly one of the two, with the same rules as Context |
-| `generator` | `generate.default_generator` | Name of a configured generator |
+| `generator` | Active profile’s `default_generator` | Name of a configured generator |
 | `max_tokens` | `generate.default_max_tokens` (1024), clamped to the generator's cap | 1 up to the generator's `max_output_tokens` |
 | `temperature` | provider default | 0.0 to 2.0 |
 | `instructions` | | Extra instructions appended to the system prompt, at most 2000 characters; the built-in rules take precedence |
@@ -716,23 +713,27 @@ Shadow writes are best-effort: a shadow write failure never fails the primary in
 ```rust
 use arcanum_engine::ArcanumEngine;
 use arcanum_core::config::ArcanumConfig;
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
-// Minimal: vector search only
+// Read model roles from the deployment configuration.
+let config = ArcanumConfig::from_file(Path::new("config.toml"))?;
+
+// Vector search with an embedding-only profile
 let engine = ArcanumEngine::builder()
+    .config(config.clone())
     .auth_secret("your-32-char-minimum-secret-here")
     .vector_store(Arc::new(my_lance_db_store))
-    .embedder(Arc::new(my_ollama_embedder))
+    .version_store(Arc::new(version_store))
     .build()
     .await?;
 
-// Full: all retrieval strategies
+// A profile with embedding and enrichment can also support graph and RAPTOR retrieval.
 let engine = ArcanumEngine::builder()
-    .config(ArcanumConfig::from_env())
+    .config(config)
     .auth_secret(std::env::var("ARCANUM_AUTH_SECRET")?)
     .vector_store(Arc::new(lance_store))
-    .embedder(Arc::new(ollama_embedder))
-    .enricher(Arc::new(llm_enricher))         // enables contextual + graph stages
+    .version_store(Arc::new(document_versions))
+    .chunk_metadata_store(Arc::new(chunk_registry))
     .graph_store(Arc::new(neo4j_store))       // enables graph retrieval
     .tree_store(Arc::new(raptor_pg_store))    // enables RAPTOR retrieval
     .secret_store(Arc::new(vault_store))      // enables hot-reload
