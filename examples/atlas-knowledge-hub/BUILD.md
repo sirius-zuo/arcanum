@@ -18,18 +18,14 @@ Full ingestion with `Static` retrieval discards the graph and RAPTOR tree at que
 
 ---
 
-## Using Anthropic
+## Configure models
 
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-make run
-```
+Select an existing `model_routing` profile with `ARCANUM_MODEL_PROFILE`.
+For an Anthropic judge, declare an `anthropic` provider and refer to its
+`ANTHROPIC_API_KEY` credential. Add the model and generator alias, then point
+the profile’s `judge` at that alias. Answer generation and enrichment are
+independent settings. See the [shared model routing guide](../../DEVELOPMENT.md#model-routing).
 
-With the key set, `ModelDeps::ollama` in `src/engine_setup.rs` adds a `claude` generator (model `claude-sonnet-5-5`) and makes it the default generator and the judge. The local generator stays selectable in the Ask page. Embeddings and enrichment still use Ollama. To move enrichment to a hosted model as well, replace the enricher as shown in the [Folio BUILD.md](../folio-library-search/BUILD.md) (`EnrichmentDispatcher` with `AnthropicProvider`).
-
-The generate and verify timeouts in `config.toml` are raised for slow local models; a hosted model can use the defaults (30 and 120 seconds first-token and total, 90 for the judge), so remove those overrides.
-
----
 
 ## Moving to production stores
 

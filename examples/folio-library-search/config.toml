@@ -1,5 +1,5 @@
 [global]
-runtime_mode = "development"
+runtime_mode = "Development"
 
 [retrieval]
 orchestration_mode  = "ParallelFusion"
@@ -7,11 +7,10 @@ fusion_strategy     = "Rrf"
 strategy_timeout_ms = 600
 top_k               = 15
 
-[embedding]
-provider = "ollama"
-model_id  = "nomic-embed-text"
 
 [storage]
+metadata_backend = "Sqlite"
+vector_backend = "lancedb"
 graph_enabled = true
 tree_enabled  = true
 
@@ -28,3 +27,25 @@ timeout_secs = 300
 [tree]
 raptor_max_depth    = 3
 raptor_cluster_size = 10
+
+
+[model_routing]
+default_profile = "local"
+
+[model_routing.providers.ollama]
+adapter = "ollama"
+base_url = "http://localhost:11434"
+
+[model_routing.models.embedding]
+provider = "ollama"
+model = "nomic-embed-text"
+dimension = 768
+
+
+[model_routing.models.enrichment]
+provider = "ollama"
+model = "qwen2.5"
+
+[model_routing.profiles.local]
+embedding = "embedding"
+enrichment = "enrichment"

@@ -1,4 +1,5 @@
-use arcanum_engine::ArcanumEngine;
+use arcanum_core::config::{configured_file, ArcanumConfig};
+use arcanum_engine::ArcanumEngineBuilder;
 use arcanum_ingestion::SqliteDocumentVersionStore;
 use arcanum_mcp::{handlers::McpJsonRpcHandler, server::McpServer};
 use std::sync::Arc;
@@ -15,8 +16,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(8081);
     let db_path = std::env::var("ARCANUM_DB_PATH").unwrap_or_else(|_| "./arcanum-mcp.db".into());
 
-    let engine = ArcanumEngine::builder()
+    let config = configured_file()
+        .map(|path| ArcanumConfig::from_file(&path))
+        .transpose()?
+        .unwrap_or_default();
+    let engine = ArcanumEngineBuilder::new(config)
         .auth_secret(&secret)
+        .prepare_models()?
         .version_store(Arc::new(SqliteDocumentVersionStore::open(&db_path).await?))
         .build()
         .await?;
@@ -24,8 +30,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         port,
         db_path,
-        "arcanum-mcp starting (no embedder/vector store configured — \
-        search and ingest tools will error until wired; see examples/ for full wiring)"
+        model_profile = engine.models().profile.as_deref(),
+        "arcanum-mcp starting without a vector store"
     );
     McpServer::new(Arc::new(McpJsonRpcHandler::new(engine)), port)
         .start()

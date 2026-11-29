@@ -196,7 +196,11 @@ impl GenerateService {
             req.instructions.as_deref(),
             self.config.history_max_messages,
         );
+        let model_span = tracing::info_span!("model_call", role = "generation",
+            alias = %name, provider = entry.generator.provider(), model = entry.generator.model(),
+            outcome = tracing::field::Empty);
         let run = Run {
+            model_span,
             phase: Phase::Start(GenerationRequest {
                 system: prompt.system,
                 messages: prompt.messages,
@@ -350,6 +354,7 @@ struct VerifyJob {
 /// State of one generation, driven by `stream::unfold` without a spawned
 /// task, so dropping the stream drops the upstream request.
 struct Run {
+    model_span: tracing::Span,
     phase: Phase,
     generator: Arc<dyn Generator>,
     breaker: Arc<CircuitBreaker>,
@@ -406,7 +411,13 @@ impl Run {
                 Phase::Start(req) => {
                     self.started = Instant::now();
                     let generator = self.generator.clone();
-                    match timeout_at(self.deadline(), generator.stream(req)).await {
+                    use tracing::Instrument;
+                    match timeout_at(
+                        self.deadline(),
+                        generator.stream(req).instrument(self.model_span.clone()),
+                    )
+                    .await
+                    {
                         Err(_) => return Some(self.timeout().await),
                         Ok(Err(e)) => return Some(self.fail(error_detail(e)).await),
                         Ok(Ok(s)) => self.phase = Phase::Streaming(s),
@@ -425,6 +436,7 @@ impl Run {
                         return Some(GenerateEvent::Delta(t));
                     }
                     Ok(Some(Ok(GenerationEvent::Done { usage, stop_reason }))) => {
+                        self.model_span.record("outcome", "ok");
                         self.breaker.record_success();
                         let parsed = parse_citations(&self.answer, &self.passages);
                         self.recorder
@@ -448,6 +460,7 @@ impl Run {
     }
 
     async fn fail(&mut self, msg: String) -> GenerateEvent {
+        self.model_span.record("outcome", "error");
         tracing::warn!(generator = %self.info.name, error = %msg, "generation failed");
         self.breaker.record_failure();
         self.recorder
@@ -457,6 +470,7 @@ impl Run {
     }
 
     async fn timeout(&mut self) -> GenerateEvent {
+        self.model_span.record("outcome", "timeout");
         self.breaker.record_failure();
         self.recorder
             .finish("timeout", Some(self.started.elapsed()), None)

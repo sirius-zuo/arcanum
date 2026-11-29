@@ -1,5 +1,5 @@
 use atlas::demo::metrics::parse_prometheus;
-use atlas::demo::{demo_router, OllamaProbe};
+use atlas::demo::{demo_router, ModelProbe};
 use atlas::samples::load_manifest;
 use axum::body::Body;
 use axum::Router;
@@ -12,9 +12,12 @@ use tower::ServiceExt;
 struct NoProbe;
 
 #[async_trait::async_trait]
-impl OllamaProbe for NoProbe {
-    async fn tags(&self) -> Result<Vec<String>, String> {
-        Ok(vec![])
+impl ModelProbe for NoProbe {
+    async fn tags(
+        &self,
+        _route: &arcanum_engine::model_routing::ModelRoute,
+    ) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(vec![]))
     }
 }
 

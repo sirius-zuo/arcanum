@@ -15,6 +15,9 @@ pub struct OpenAiCompatibleGenerator {
     api_key: Option<String>,
     base_url: String,
     client: reqwest::Client,
+    reasoning_effort: Option<String>,
+    native_openai: bool,
+    ollama: bool,
 }
 
 impl OpenAiCompatibleGenerator {
@@ -31,7 +34,26 @@ impl OpenAiCompatibleGenerator {
                 .trim_end_matches('/')
                 .to_string(),
             client: reqwest::Client::new(),
+            reasoning_effort: None,
+            native_openai: false,
+            ollama: false,
         }
+    }
+
+    /// Select Chat Completions parameters for a hosted reasoning model.
+    pub fn with_reasoning_effort(mut self, effort: impl Into<String>) -> Self {
+        self.reasoning_effort = Some(effort.into());
+        self.native_openai = true;
+        self
+    }
+    pub(crate) fn native_openai(mut self) -> Self {
+        self.native_openai = true;
+        self
+    }
+
+    pub(crate) fn ollama(mut self) -> Self {
+        self.ollama = true;
+        self
     }
 }
 
@@ -61,29 +83,49 @@ impl Generator for OpenAiCompatibleGenerator {
         let mut body = json!({
             "model": self.model,
             "messages": messages,
-            "max_tokens": req.max_tokens,
             "stream": true,
             "stream_options": {"include_usage": true},
         });
-        if let Some(t) = req.temperature {
-            body["temperature"] = json!(t);
+        if self.native_openai {
+            body["max_completion_tokens"] = json!(req.max_tokens);
+            if let Some(effort) = &self.reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+            body["store"] = json!(false);
+        } else {
+            body["max_tokens"] = json!(req.max_tokens);
+            if let Some(t) = req.temperature {
+                body["temperature"] = json!(t);
+            }
         }
-        let mut builder = self
-            .client
-            .post(format!("{}/chat/completions", self.base_url))
-            .json(&body);
-        if let Some(key) = &self.api_key {
-            builder = builder.bearer_auth(key);
+        if self.ollama {
+            body["reasoning_effort"] = json!("none");
         }
-        let resp = builder
-            .send()
+        let send = |body: &Value| {
+            let mut request = self
+                .client
+                .post(format!("{}/chat/completions", self.base_url))
+                .json(body);
+            if let Some(key) = &self.api_key {
+                request = request.bearer_auth(key);
+            }
+            request.send()
+        };
+        let mut resp = send(&body)
             .await
             .map_err(|e| ArcanumError::Generation(e.to_string()))?;
+        if self.ollama && resp.status() == reqwest::StatusCode::BAD_REQUEST {
+            body.as_object_mut()
+                .expect("chat request object")
+                .remove("reasoning_effort");
+            resp = send(&body)
+                .await
+                .map_err(|e| ArcanumError::Generation(e.to_string()))?;
+        }
         let status = resp.status();
         if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
             return Err(ArcanumError::Generation(format!(
-                "openai_compatible returned {status}: {text}"
+                "Chat Completions returned {status}"
             )));
         }
         let state = State {
@@ -190,6 +232,41 @@ mod tests {
     ) -> Vec<Result<GenerationEvent>> {
         let g = OpenAiCompatibleGenerator::new("m", key.map(String::from), Some(server.url()));
         g.stream(req()).await.unwrap().collect().await
+    }
+
+    #[tokio::test]
+    async fn hosted_reasoning_generator_uses_supported_parameters() {
+        let mut server = mockito::Server::new_async().await;
+        let expected = server
+            .mock("POST", "/chat/completions")
+            .match_header("authorization", "Bearer test-key")
+            .match_body(Matcher::Json(json!({
+                "model": "gpt-6-luna",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "hi"}
+                ],
+                "max_completion_tokens": 64,
+                "reasoning_effort": "none",
+                "store": false,
+                "stream": true,
+                "stream_options": {"include_usage": true}
+            })))
+            .with_header("content-type", "text/event-stream")
+            .with_body(chunk("Hello", Some("stop")) + &done())
+            .create_async()
+            .await;
+        let generator = OpenAiCompatibleGenerator::new(
+            "gpt-6-luna",
+            Some("test-key".into()),
+            Some(server.url()),
+        )
+        .with_reasoning_effort("none");
+        let mut request = req();
+        request.temperature = Some(0.2);
+        let events: Vec<_> = generator.stream(request).await.unwrap().collect().await;
+        expected.assert_async().await;
+        assert!(matches!(&events[0], Ok(GenerationEvent::TextDelta(text)) if text == "Hello"));
     }
 
     #[tokio::test]

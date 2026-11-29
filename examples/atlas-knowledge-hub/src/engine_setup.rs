@@ -1,11 +1,9 @@
-use crate::ollama_generator::OllamaGenerator;
 use crate::settings::Settings;
 use crate::state::{AtlasState, GeneratorMeta};
 use anyhow::{Context, Result};
 use arcanum_core::config::{ArcanumConfig, OrchestrationMode};
 use arcanum_core::traits::{
-    Embedder, Generator, GraphStore, InMemoryChunkMetadataStore, Preprocessor, TextEnricher,
-    TreeStore, VectorStore,
+    GraphStore, InMemoryChunkMetadataStore, Preprocessor, TreeStore, VectorStore,
 };
 use arcanum_core::types::RawDocument;
 use arcanum_core::ArcanumError;
@@ -15,7 +13,6 @@ use arcanum_graph::InMemoryGraphStore;
 use arcanum_ingestion::{
     LocalOperationPayloadStore, LocalSnapshotStore, SqliteDocumentVersionStore,
 };
-use arcanum_models::{AnthropicGenerator, OllamaProvider};
 use arcanum_tree::InMemoryTreeStore;
 use arcanum_vector::{Bm25Index, LanceDbStore};
 use rand::distributions::Alphanumeric;
@@ -25,9 +22,6 @@ use std::sync::Arc;
 
 /// Collection id used by the whole showcase.
 pub const COLLECTION: &str = "halcyon";
-
-const CLAUDE_MODEL: &str = "claude-sonnet-5-5";
-const GENERATOR_MAX_OUTPUT_TOKENS: u32 = 1024;
 
 /// The sample corpus is already text (markdown), so preprocessing is the identity. The standard
 /// pipeline template fails without a `default` preprocessor, and passing the bytes through
@@ -41,103 +35,54 @@ impl Preprocessor for PassThroughPreprocessor {
     }
 }
 
-/// The model-facing dependencies. Tests inject fakes; production uses Ollama.
-pub struct ModelDeps {
-    pub embedder: Arc<dyn Embedder>,
-    /// Length of the vectors `embedder` returns. `Embedder::dimension()` cannot be trusted
-    /// (`OllamaProvider` reports 0), so the startup warm-up uses this value instead.
-    pub embed_dimension: usize,
-    pub enricher: Option<Arc<dyn TextEnricher>>,
-    pub generators: Vec<(String, Arc<dyn Generator>, u32)>,
-    pub default_generator: String,
-    pub judge: Option<String>,
+/// Startup validates routes before creating or resetting the Atlas data directory.
+pub async fn build_state(settings: Settings) -> Result<AtlasState> {
+    build_state_in(Path::new("."), settings, |builder| builder).await
 }
 
-impl ModelDeps {
-    pub fn ollama(settings: &Settings) -> ModelDeps {
-        let ollama = settings.ollama_url.trim_end_matches('/');
-        let embedder = Arc::new(OllamaProvider::new(
-            ollama,
-            "nomic-embed-text",
-            &settings.chat_model,
-        ));
-        // Enrichment goes through a loopback shim that turns thinking off (see ollama_shim).
-        let enrich_url = crate::ollama_shim::spawn(ollama).unwrap_or_else(|e| {
-            tracing::warn!("ollama shim unavailable ({e}); enrichment talks to Ollama directly");
-            ollama.to_string()
-        });
-        let enricher = Arc::new(OllamaProvider::new(
-            &enrich_url,
-            "nomic-embed-text",
-            &settings.enrich_model,
-        ));
-        let local: Arc<dyn Generator> = Arc::new(OllamaGenerator::new(
-            settings.chat_model.clone(),
-            format!("{ollama}/v1"),
-        ));
-        let mut generators = vec![("local".to_string(), local, GENERATOR_MAX_OUTPUT_TOKENS)];
-        let mut default_generator = "local".to_string();
-        let mut judge = "local".to_string();
-        if let Some(key) = &settings.anthropic_key {
-            let claude: Arc<dyn Generator> =
-                Arc::new(AnthropicGenerator::new(CLAUDE_MODEL, key.clone(), None));
-            generators.push(("claude".to_string(), claude, GENERATOR_MAX_OUTPUT_TOKENS));
-            default_generator = "claude".into();
-            judge = "claude".into();
-        }
-        ModelDeps {
-            embedder,
-            // Dimension of nomic-embed-text; must match the embedding model above.
-            embed_dimension: 768,
-            enricher: Some(enricher),
-            generators,
-            default_generator,
-            judge: Some(judge),
-        }
-    }
-}
-
-/// Files that mark the example directory. Startup refuses to wipe `data/` anywhere else.
-const WORKDIR_MARKERS: [&str; 2] = ["config.toml", "samples"];
-
-/// Wipes (unless `keep_data`) and rebuilds every store, then wires the engine, with the
-/// current directory as the working directory. This is the only place `AtlasState` is built.
-pub async fn build_state(settings: Settings, models: ModelDeps) -> Result<AtlasState> {
-    build_state_in(Path::new("."), settings, models).await
-}
-
-/// Like [`build_state`] with an explicit working directory. A relative `data_dir` and
-/// `config.toml` are resolved against it. It must contain `config.toml` and `samples/`;
-/// otherwise nothing is touched and an error says where to run Atlas from.
 pub async fn build_state_in(
     workdir: &Path,
     settings: Settings,
-    models: ModelDeps,
+    configure: impl FnOnce(ArcanumEngineBuilder) -> ArcanumEngineBuilder,
 ) -> Result<AtlasState> {
-    for marker in WORKDIR_MARKERS {
-        if !workdir.join(marker).exists() {
-            anyhow::bail!(
-                "{} not found in {}: run Atlas from the example directory (cd examples/atlas-knowledge-hub); nothing was changed",
-                marker,
-                workdir.canonicalize().unwrap_or_else(|_| workdir.to_path_buf()).display()
-            );
-        }
+    let config_path = workdir.join(arcanum_core::config::deployment_config_path("config.toml"));
+    anyhow::ensure!(
+        config_path.is_file(),
+        "config.toml or ARCANUM_CONFIG_FILE required at {}",
+        config_path.display()
+    );
+    anyhow::ensure!(
+        workdir.join("samples").is_dir(),
+        "samples/ not found in {}",
+        workdir.display()
+    );
+
+    let mut config = ArcanumConfig::from_file(&config_path)
+        .with_context(|| format!("read {}", config_path.display()))?;
+    config.retrieval.orchestration_mode = OrchestrationMode::ParallelFusion;
+    let builder = configure(ArcanumEngineBuilder::new(config).auth_secret(&settings.auth_secret))
+        .prepare_models()?;
+    let models = builder.models();
+    let embed_dim = models
+        .embedding_dimension()
+        .filter(|dim| *dim > 0)
+        .context("Atlas requires a positive embedding dimension")?;
+    anyhow::ensure!(
+        models.default_generator.is_some() && models.judge.is_some(),
+        "Atlas requires a default generator and verification judge"
+    );
+    if models.profile.is_some() {
+        anyhow::ensure!(
+            models.enricher().is_some(),
+            "Atlas requires enrichment for its full pipeline"
+        );
     }
-    // Parsed before anything is wiped: a bad config must not cost the user their data.
-    let mut config = ArcanumConfig::from_file(&workdir.join("config.toml"))
-        .context("read config.toml (a missing or malformed file is an error, not defaults)")?;
     let dir = workdir.join(&settings.data_dir);
     if !settings.keep_data && dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("wipe {}", dir.display()))?;
     }
     std::fs::create_dir_all(&dir)?;
     let path = |name: &str| -> String { dir.join(name).to_string_lossy().into_owned() };
-
-    config.retrieval.orchestration_mode = OrchestrationMode::ParallelFusion;
-    config.generate.default_generator = Some(models.default_generator.clone());
-    config.verify.judge = models.judge.clone();
-    // `ingestion.pipeline` is not a config field: the pipeline template is chosen
-    // per submission (`{"template":"full"}`), so there is nothing to set here.
 
     let vector_store = Arc::new(LanceDbStore::new(&path("atlas.lance")).await?);
     std::fs::create_dir_all(dir.join("bm25"))?;
@@ -154,29 +99,8 @@ pub async fn build_state_in(
         Some(graph_store.clone()),
     ));
 
-    // The only generator that speaks the Anthropic protocol is the optional "claude" one.
-    let generator_meta: Vec<GeneratorMeta> = models
-        .generators
-        .iter()
-        .map(|(name, g, _)| GeneratorMeta {
-            name: name.clone(),
-            protocol: if name == "claude" {
-                "anthropic"
-            } else {
-                "openai-compatible"
-            }
-            .to_string(),
-            model: g.model().to_string(),
-            is_default: *name == models.default_generator,
-        })
-        .collect();
-    let judge = models.judge.clone();
-
-    let embed_dim = models.embed_dimension;
-    let mut builder = ArcanumEngineBuilder::new(config)
-        .auth_secret(&settings.auth_secret)
+    let engine = builder
         .vector_store(vector_store.clone())
-        .embedder(models.embedder)
         .graph_store(graph_store.clone())
         .tree_store(tree_store.clone())
         .version_store(version_store)
@@ -185,14 +109,30 @@ pub async fn build_state_in(
         .payload_store(Arc::new(LocalOperationPayloadStore::new(path("payloads"))))
         .bm25_index(bm25)
         .chunk_metadata_store(registry.clone())
-        .evidence(evidence);
-    if let Some(enricher) = models.enricher {
-        builder = builder.enricher(enricher);
-    }
-    for (name, generator, max_tokens) in models.generators {
-        builder = builder.generator(name, generator, max_tokens);
-    }
-    let engine = builder.build().await?;
+        .evidence(evidence)
+        .build()
+        .await?;
+    let models = engine.models();
+    let generator_meta = models
+        .generators
+        .iter()
+        .map(|(name, route)| GeneratorMeta {
+            name: name.clone(),
+            protocol: route.adapter.map_or_else(
+                || "injected".into(),
+                |adapter| {
+                    serde_json::to_value(adapter)
+                        .expect("adapter serialization")
+                        .as_str()
+                        .expect("adapter string")
+                        .to_owned()
+                },
+            ),
+            model: route.model.clone(),
+            is_default: models.default_generator.as_ref() == Some(name),
+        })
+        .collect();
+    let judge = models.judge.clone();
 
     // Same store calls as POST /api/v1/{vector,graph,tree}/collections/:name.
     let ignore_exists = |r: arcanum_core::Result<()>| match r {

@@ -1,6 +1,6 @@
 use crate::common::{env_guard, test_state};
 use arcanum_core::types::{OperationId, OperationStatus};
-use atlas::demo::{demo_router, OllamaProbe};
+use atlas::demo::{demo_router, ModelProbe};
 use atlas::samples::load_manifest;
 use atlas::AtlasState;
 use axum::body::Body;
@@ -15,9 +15,12 @@ use tower::ServiceExt;
 struct NoProbe;
 
 #[async_trait::async_trait]
-impl OllamaProbe for NoProbe {
-    async fn tags(&self) -> Result<Vec<String>, String> {
-        Ok(vec![])
+impl ModelProbe for NoProbe {
+    async fn tags(
+        &self,
+        _route: &arcanum_engine::model_routing::ModelRoute,
+    ) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(vec![]))
     }
 }
 
@@ -179,7 +182,7 @@ async fn warmup_leaves_no_data() {
     assert!(state.registry.get_all().await.is_empty());
 }
 
-/// Like `FakeEmbedder` but, like `OllamaProvider`, reports dimension 0.
+/// An injected client missing its output dimension.
 struct ZeroDimEmbedder;
 
 #[async_trait::async_trait]
@@ -196,28 +199,17 @@ impl arcanum_core::traits::Embedder for ZeroDimEmbedder {
 }
 
 #[allow(clippy::await_holding_lock)]
-async fn state_with(embed_dimension: usize, dir: &tempfile::TempDir) -> anyhow::Result<AtlasState> {
-    let mut m = crate::common::models();
-    m.embedder = Arc::new(ZeroDimEmbedder);
-    m.embed_dimension = embed_dimension;
-    let _env = env_guard();
-    atlas::build_state(atlas::Settings::for_tests(dir.path().join("data")), m).await
-}
-
-#[tokio::test]
-async fn warmup_uses_configured_dimension_not_embedder_dimension() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = state_with(8, &dir).await.unwrap();
-    let bytes = std::fs::read("samples/employee-handbook.md").unwrap();
-    let report =
-        crate::common::ingest_and_wait(&state, "employee-handbook.md", &bytes, "standard").await;
-    assert_eq!(report.status, OperationStatus::Succeeded, "{report:?}");
-}
-
 #[tokio::test]
 async fn warmup_rejects_zero_dimension() {
     let dir = tempfile::tempdir().unwrap();
-    let err = state_with(0, &dir).await.err().expect("must fail");
+    let err = atlas::build_state_in(
+        std::path::Path::new("."),
+        atlas::Settings::for_tests(dir.path().join("data")),
+        |builder| crate::common::models(builder).embedder(Arc::new(ZeroDimEmbedder)),
+    )
+    .await
+    .err()
+    .expect("must fail");
     let msg = format!("{err:#}");
     assert!(msg.contains("dimension"), "{msg}");
 }

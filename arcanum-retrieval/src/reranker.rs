@@ -69,7 +69,7 @@ impl LlmReranker {
 
 #[async_trait]
 impl Reranker for LlmReranker {
-    #[instrument(skip(self, chunks), fields(input_count = chunks.len(), output_count), err)]
+    #[instrument(skip(self, query, chunks), fields(input_count = chunks.len(), output_count), err)]
     async fn rerank(
         &self,
         query: &Query,
@@ -126,7 +126,7 @@ impl CrossEncoderReranker {
 
 #[async_trait]
 impl Reranker for CrossEncoderReranker {
-    #[instrument(skip(self, chunks), fields(input_count = chunks.len(), output_count), err)]
+    #[instrument(skip(self, query, chunks), fields(input_count = chunks.len(), output_count), err)]
     async fn rerank(
         &self,
         query: &Query,

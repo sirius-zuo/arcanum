@@ -53,6 +53,9 @@ pub trait Generator: Send + Sync {
         req: GenerationRequest,
     ) -> Result<BoxStream<'static, Result<GenerationEvent>>>;
     fn model(&self) -> &str;
+    fn provider(&self) -> &str {
+        "injected"
+    }
 }
 
 #[derive(Debug, Clone)]

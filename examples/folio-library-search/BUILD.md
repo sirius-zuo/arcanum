@@ -39,13 +39,19 @@ Leave `orchestration_mode = "ParallelFusion"` and `strategy_timeout_ms = 600`.
 
 ---
 
-## Code changes in src/main.rs
+## Model routing
+
+Declare the TEI endpoint in a provider with `adapter = "huggingface_tei"`.
+Add its deployed model identity and dimension under `model_routing.models`,
+then bind it to `embedding` in the deployment profile. For separate entity
+extraction, declare the GLiNER or spaCy endpoint and assign its model entry
+to the profile’s `extract_entities` intent. See [model routing](../../DEVELOPMENT.md#model-routing).
+
+## Storage changes in src/main.rs
 
 ```rust
 // REMOVE dev stores/enricher:
 let vector_store = Arc::new(LanceDbStore::new("data/folio.lance").await?);
-let embedder = Arc::new(OllamaProvider::new(&ollama, "nomic-embed-text", "nomic-embed-text"));
-let enricher = Arc::new(OllamaProvider::new(&ollama, "nomic-embed-text", "qwen2.5"));
 let graph_store = Arc::new(InMemoryGraphStore::new());
 let tree_store = Arc::new(InMemoryTreeStore::new());
 let version_store = Arc::new(SqliteDocumentVersionStore::open("data/versions.db").await?);
@@ -53,19 +59,11 @@ let chunk_metadata_store = Arc::new(InMemoryChunkMetadataStore::new());
 
 // ADD:
 let db_url    = std::env::var("DATABASE_URL").expect("DATABASE_URL");
-let tei_url   = std::env::var("TEI_URL").expect("TEI_URL");
 let neo4j_url = std::env::var("NEO4J_URL").expect("NEO4J_URL");
 let neo4j_user = std::env::var("NEO4J_USER").expect("NEO4J_USER");
 let neo4j_pw  = std::env::var("NEO4J_PASSWORD").expect("NEO4J_PASSWORD");
-let spacy_url = std::env::var("SPACY_URL").expect("SPACY_URL");
-let claude_key = std::env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY");
 
 let vector_store = Arc::new(PgVectorStore::new(&db_url, 768).await?);
-let embedder = Arc::new(HuggingFaceTeiProvider::new(&tei_url, "nomic-embed-text", 768));
-let enricher = Arc::new(
-    EnrichmentDispatcher::new(Arc::new(AnthropicProvider::new(&claude_key, "claude-haiku-4-5-20251001")))
-        .with_override(EnrichIntent::ExtractEntities, Arc::new(SpacyProvider::new(&spacy_url)))
-);
 let graph_store = Arc::new(Neo4jStore::new(&neo4j_url, &neo4j_user, &neo4j_pw).await?);
 let tree_store = Arc::new(PgTreeStore::new(&db_url).await?);
 let version_store = Arc::new(PostgresDocumentVersionStore::new(&db_url).await?);
@@ -95,8 +93,6 @@ let gc_worker = Arc::new(PostgresGcWorker::new(
 Add imports:
 ```rust
 use arcanum_vector::PgVectorStore;
-use arcanum_models::{HuggingFaceTeiProvider, EnrichmentDispatcher, AnthropicProvider, SpacyProvider};
-use arcanum_core::types::EnrichIntent;
 use arcanum_graph::Neo4jStore;
 use arcanum_tree::PgTreeStore;
 use arcanum_ingestion::{PostgresDocumentVersionStore, PostgresChunkMetadataStore, PostgresGcWorker, LocalSnapshotStore};
@@ -110,8 +106,6 @@ use arcanum_ingestion::{PostgresDocumentVersionStore, PostgresChunkMetadataStore
 |---|---|---|
 | `ARCANUM_AUTH_SECRET` | Yes | 32+ char secret |
 | `DATABASE_URL` | Yes | postgres connection string |
-| `TEI_URL` | Yes | embedding service |
 | `NEO4J_URL`, `NEO4J_USER`, `NEO4J_PASSWORD` | Yes | author/series graph |
-| `SPACY_URL` | Yes | NER service |
 | `ANTHROPIC_API_KEY` | Yes | ContextPrefix + Summarize |
 | `PORT` | No | Default: 8080 |

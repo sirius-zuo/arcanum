@@ -24,8 +24,7 @@ pub struct Bootstrap {
     pub orchestration_mode: String,
     pub generators: Vec<GeneratorMeta>,
     pub judge: Option<String>,
-    pub anthropic_enabled: bool,
-    pub ollama_url: String,
+    pub model_profile: Option<String>,
     pub mcp_port: u16,
     pub features: Features,
 }
@@ -53,8 +52,7 @@ pub async fn bootstrap(
         orchestration_mode: format!("{:?}", e.config.retrieval.orchestration_mode),
         generators: s.generators.clone(),
         judge: s.judge.clone(),
-        anthropic_enabled: s.settings.anthropic_key.is_some(),
-        ollama_url: s.settings.ollama_url.clone(),
+        model_profile: e.models().profile.clone(),
         mcp_port: s.settings.mcp_port,
         features: Features {
             context: e.context.is_some(),

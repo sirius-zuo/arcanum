@@ -14,7 +14,7 @@ async fn test_ollama_embed() {
         .create_async()
         .await;
 
-    let provider = OllamaProvider::new(&server.url(), "nomic-embed-text", "qwen2.5:7b");
+    let provider = OllamaProvider::new(&server.url(), "nomic-embed-text", "qwen2.5:7b", 3);
     let vecs = provider.embed(vec!["hello".to_string()]).await.unwrap();
     assert_eq!(vecs.len(), 1);
     assert_eq!(vecs[0].0.len(), 3);
@@ -32,7 +32,7 @@ async fn test_ollama_enrich_context_prefix() {
         .create_async()
         .await;
 
-    let provider = OllamaProvider::new(&server.url(), "nomic-embed-text", "qwen2.5:7b");
+    let provider = OllamaProvider::new(&server.url(), "nomic-embed-text", "qwen2.5:7b", 3);
     let result = provider
         .enrich(EnrichRequest {
             text: "ownership and borrowing".to_string(),

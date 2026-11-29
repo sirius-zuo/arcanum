@@ -6,19 +6,34 @@ use tracing::instrument;
 
 pub struct OpenAiProvider {
     api_key: String,
+    base_url: String,
     pub embed_model: String,
+    dimension: usize,
     pub generate_model: String,
     client: reqwest::Client,
+    reasoning_effort: Option<String>,
 }
 
 impl OpenAiProvider {
-    pub fn new(api_key: &str, embed_model: &str, generate_model: &str) -> Self {
+    pub fn new(api_key: &str, embed_model: &str, generate_model: &str, dimension: usize) -> Self {
         Self {
             api_key: api_key.to_string(),
+            base_url: "https://api.openai.com/v1".into(),
             embed_model: embed_model.to_string(),
+            dimension,
             generate_model: generate_model.to_string(),
             client: reqwest::Client::new(),
+            reasoning_effort: None,
         }
+    }
+
+    pub fn with_reasoning_effort(mut self, effort: impl Into<String>) -> Self {
+        self.reasoning_effort = Some(effort.into());
+        self
+    }
+    pub(crate) fn at_endpoint(mut self, url: &str) -> Self {
+        self.base_url = url.to_owned();
+        self
     }
 }
 
@@ -42,6 +57,11 @@ struct OaiEmbedData {
 struct OaiChatRequest<'a> {
     model: &'a str,
     messages: Vec<OaiMessage<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<serde_json::Value>,
+    store: bool,
 }
 
 #[derive(Serialize)]
@@ -75,7 +95,7 @@ impl Embedder for OpenAiProvider {
             for text in &texts {
                 let resp: OaiEmbedResponse = self
                     .client
-                    .post("https://api.openai.com/v1/embeddings")
+                    .post(format!("{}/embeddings", self.base_url))
                     .bearer_auth(&self.api_key)
                     .json(&OaiEmbedRequest {
                         input: text,
@@ -83,6 +103,8 @@ impl Embedder for OpenAiProvider {
                     })
                     .send()
                     .await
+                    .map_err(|e| ArcanumError::Embedding(e.to_string()))?
+                    .error_for_status()
                     .map_err(|e| ArcanumError::Embedding(e.to_string()))?
                     .json()
                     .await
@@ -102,11 +124,7 @@ impl Embedder for OpenAiProvider {
     }
 
     fn dimension(&self) -> usize {
-        match self.embed_model.as_str() {
-            "text-embedding-3-large" => 3072,
-            "text-embedding-3-small" | "text-embedding-ada-002" => 1536,
-            _ => 1536,
-        }
+        self.dimension
     }
 }
 
@@ -115,10 +133,24 @@ impl TextEnricher for OpenAiProvider {
     #[instrument(skip(self, request), fields(model = %self.generate_model, intent = ?request.intent), err)]
     async fn enrich(&self, request: EnrichRequest) -> Result<EnrichedText> {
         let start = std::time::Instant::now();
-        let prompt = crate::ollama::build_prompt_for_enricher(&request);
+        let extract_entities = matches!(request.intent, EnrichIntent::ExtractEntities);
+        let prompt = if extract_entities {
+            format!(
+                concat!(
+                    "Extract named entities and their relationships from the text. ",
+                    "Return only a JSON object with this shape: ",
+                    "{{\"entities\":[{{\"name\":\"...\",\"entity_type\":\"...\"}}],",
+                    "\"relations\":[{{\"source\":\"...\",\"relation\":\"...\",\"target\":\"...\"}}]}}. ",
+                    "Use those entity names exactly in source and target.\n\nText:\n{}"
+                ),
+                request.text
+            )
+        } else {
+            crate::ollama::build_prompt_for_enricher(&request)
+        };
         let result = self
             .client
-            .post("https://api.openai.com/v1/chat/completions")
+            .post(format!("{}/chat/completions", self.base_url))
             .bearer_auth(&self.api_key)
             .json(&OaiChatRequest {
                 model: &self.generate_model,
@@ -126,9 +158,15 @@ impl TextEnricher for OpenAiProvider {
                     role: "user",
                     content: &prompt,
                 }],
+                reasoning_effort: self.reasoning_effort.as_deref(),
+                response_format: extract_entities
+                    .then(|| serde_json::json!({"type": "json_object"})),
+                store: false,
             })
             .send()
             .await
+            .map_err(|e| ArcanumError::Enrichment(e.to_string()))?
+            .error_for_status()
             .map_err(|e| ArcanumError::Enrichment(e.to_string()))?
             .json::<OaiChatResponse>()
             .await
@@ -155,16 +193,16 @@ mod tests {
 
     #[test]
     fn test_openai_provider_construction() {
-        let p = OpenAiProvider::new("sk-fake-key", "text-embedding-3-small", "gpt-4o");
+        let p = OpenAiProvider::new("sk-fake-key", "text-embedding-3-small", "gpt-4o", 1536);
         assert_eq!(p.embed_model, "text-embedding-3-small");
         assert_eq!(p.generate_model, "gpt-4o");
     }
 
     #[test]
     fn test_openai_dimension() {
-        let p = OpenAiProvider::new("k", "text-embedding-3-large", "gpt-4o");
+        let p = OpenAiProvider::new("k", "text-embedding-3-large", "gpt-4o", 3072);
         assert_eq!(p.dimension(), 3072);
-        let p2 = OpenAiProvider::new("k", "text-embedding-3-small", "gpt-4o");
+        let p2 = OpenAiProvider::new("k", "text-embedding-3-small", "gpt-4o", 1536);
         assert_eq!(p2.dimension(), 1536);
     }
 }

@@ -50,7 +50,7 @@ describe('AppShell', () => {
 
   it('navigation_moves_focus_to_destination_heading', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((input: RequestInfo | URL) => String(input).includes('/demo/bootstrap')
-      ? new Response(JSON.stringify({ api_key: 'test', collection: 'test', orchestration_mode: 'serial', generators: [], judge: null, anthropic_enabled: false, ollama_url: '', mcp_port: 0, features: { context: false, generate: false, verify: false, evidence: false, experiments: false, gc: false } }))
+      ? new Response(JSON.stringify({ api_key: 'test', collection: 'test', orchestration_mode: 'serial', generators: [], judge: null, model_profile: null, mcp_port: 0, features: { context: false, generate: false, verify: false, evidence: false, experiments: false, gc: false } }))
       : new Response('{}', { status: 500 })))
     render(<ThemeProvider><BootstrapProvider><QueryClientProvider client={new QueryClient()}><MemoryRouter><Routes><Route path="/" element={<AppShell />}><Route index element={<PageHeader title="Overview" />} /><Route path="ask" element={<PageHeader title="Ask" />} /></Route></Routes></MemoryRouter></QueryClientProvider></BootstrapProvider></ThemeProvider>)
     const user = userEvent.setup()
@@ -62,7 +62,7 @@ describe('AppShell', () => {
 
   it('selecting_current_route_moves_focus_off_the_unmounted_menu_link', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((input: RequestInfo | URL) => String(input).includes('/demo/bootstrap')
-      ? new Response(JSON.stringify({ api_key: 'test', collection: 'test', orchestration_mode: 'serial', generators: [], judge: null, anthropic_enabled: false, ollama_url: '', mcp_port: 0, features: { context: false, generate: false, verify: false, evidence: false, experiments: false, gc: false } }))
+      ? new Response(JSON.stringify({ api_key: 'test', collection: 'test', orchestration_mode: 'serial', generators: [], judge: null, model_profile: null, mcp_port: 0, features: { context: false, generate: false, verify: false, evidence: false, experiments: false, gc: false } }))
       : new Response('{}', { status: 500 })))
     const router = createMemoryRouter([{ path: '/', element: <AppShell />, children: [{ index: true, element: <PageHeader title="Overview" /> }] }])
     render(<ThemeProvider><BootstrapProvider><QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider></BootstrapProvider></ThemeProvider>)

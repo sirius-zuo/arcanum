@@ -94,7 +94,7 @@ export function EvalPanel() {
             }
           />
         ) : (
-          <ErrorState title="Evaluation failed" message={run.error.message} fix="Check Overview for the health of Ollama and the models." />
+          <ErrorState title="Evaluation failed" message={run.error.message} fix="Check model availability in Overview." />
         ))}
       {run.data && <EvalView data={run.data} />}
     </div>

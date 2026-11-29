@@ -119,7 +119,7 @@ from `arcanum-engine`, which now re-exports them for route compatibility).
 `ProofChain`/`ChunkMetadataRecord`/`GcReport` (`evidence.rs`), and
 `PerBackendChunkConfig`/`PerBackendChunkers` (`chunk_config.rs`).
 `ArcanumConfig` (`config.rs`) aggregates one config struct per subsystem
-(`GlobalConfig`, `IngestionConfig`, `EmbeddingConfig`, `EnrichmentConfig`,
+(`GlobalConfig`, `IngestionConfig`, `EmbeddingConfig`, `ModelRoutingConfig`,
 `StorageConfig`, `RetrievalConfig`, `EvalConfig`, `AdminConfig`,
 `ServerConfig`) and `LiveConfig` wraps it in `Arc<RwLock<_>>` for runtime
 patching. Three fields follow a presence-means-enabled convention:
@@ -168,10 +168,9 @@ encoding (`encode_ordinary`, so special-token text counts as plain text)
 and inflates the result by 10% to stay conservative for other tokenizers.
 `ContextConfig` (`[context]`: `default_token_budget` 4000,
 `default_candidate_k` 50, `rewrite_max_messages` 6) is part of
-`ArcanumConfig` and defaults when absent. `EnrichIntent::RewriteQuery`
-and `EnrichmentConfig::rewrite_query_provider` add a rewrite intent that
-`EnrichmentDispatcher` routes like the others (key `rewrite_query`);
-`OllamaProvider` builds a "standalone question" prompt for it.
+`ArcanumConfig` and defaults when absent. The active profile’s
+`intents.rewrite_query` maps `EnrichIntent::RewriteQuery` to a catalog model.
+`EnrichmentDispatcher` uses the default enricher when that override is absent.
 
 ### Generate types, `Generator`, and `GenerateConfig`
 
@@ -198,13 +197,11 @@ rejects `max_tokens` of 0, a `temperature` outside 0.0..=2.0, and
 full `ContextResponse`. A `Citation` carries the passage's `chunk_ids`,
 document id and version, source URI, byte offsets, and `answer_spans`.
 
-`GenerateConfig` (`[generate]`) holds the defaults (`default_generator`,
-`default_max_tokens` 1024, `summarize_token_budget` 8000,
-`history_max_messages` 10, `first_token_timeout_secs` 30,
-`total_timeout_secs` 120, `no_context_answer`) and a map of named
-`GeneratorConfig`s (`protocol` of `anthropic` or `openai_compatible`,
-`model`, `api_key_env`, `base_url`, `max_output_tokens`). It defaults when
-absent. `ArcanumError::Generation` carries generator-side failures.
+`GenerateConfig` (`[generate]`) holds timeouts, request budgets, history
+limits, and the empty-context answer. The active profile selects the
+generator aliases and default under `[model_routing]`. Catalog entries
+provide upstream IDs and output ceilings. `ArcanumError::Generation`
+carries generator-side failures.
 
 ### Verify types and `VerifyConfig`
 
@@ -238,7 +235,7 @@ over it with a streaming `reqwest` call.
 **1. Embedding/generation request through arcanum-models**
 1. `ArcanumEngineBuilder::build` composes the final `Arc<dyn Embedder>`:
    `compose_embedder` wraps the primary embedder plus any
-   `.additional_embedder(...)` registrations in an
+   `.embedding_replica(...)` registrations in an
    `EmbeddingParallelismRouter` (skipped if there are none), then
    `MonitoredEmbedder` always wraps that, then `CachingEmbedder` wraps the
    monitor when `EmbeddingConfig.cache_redis_url` is set: monitor inside
@@ -254,11 +251,9 @@ over it with a streaming `reqwest` call.
    `arcanum_model_calls_total`/`arcanum_model_call_duration_seconds`
    metrics, and maps transport/parse failures to `ArcanumError::Embedding`.
 5. Enrichment requests follow a parallel shape through `Arc<dyn
-   TextEnricher>`: the builder resolves `EnrichmentConfig`'s per-intent
-   provider names (`context_prefix_provider`, `entity_extraction_provider`,
-   `summarize_provider`, `caption_provider`) against `.named_enricher(name,
-   provider)` registrations to build an `EnrichmentDispatcher` (unknown name
-   or missing default is a hard `ArcanumError::Config` at build time).
+   TextEnricher>`. The builder resolves the active profile’s default
+   enrichment model and intent overrides through the model catalog.
+   Explicitly injected implementations can replace their selected slots.
    `EnrichmentDispatcher::enrich` computes an `intent_key` from the
    request's `EnrichIntent`, looks it up in its `overrides` map, and falls
    back to the `default` provider if there's no override.
