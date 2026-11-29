@@ -167,7 +167,7 @@ status or error codes.
 enricher is configured, `build()` wraps that enricher in an
 `EnricherRewriter` limited to `context.rewrite_max_messages`. The
 enricher passed there is the resolved one, so
-`enrichment.rewrite_query_provider` (routed through
+the active profile’s `intents.rewrite_query` (routed through
 `EnrichmentDispatcher` as `EnrichIntent::RewriteQuery`) takes effect; an
 unknown provider name fails `build()` with a config error. With neither,
 `rewriter` is `None` and conversations fall back to the last user message
@@ -182,7 +182,7 @@ and the MCP `generate` tool. It wraps `ContextService`, a map of
 `GenerateConfig`, and the `AuditLogger`. `ArcanumEngine.generate` is an
 `Option<Arc<GenerateService>>`: `build()` constructs it only when
 `ContextService` exists and at least one generator is configured.
-Generators come from `[generate.generators]` (the API key is read from the
+Generators come from the active profile’s `generators` mapping (the API key is read from the
 `api_key_env` variable at build time) or from
 `ArcanumEngineBuilder::generator(name, generator, max_output_tokens)`,
 which replaces a config entry of the same name. `build()` fails with a
@@ -215,9 +215,9 @@ MCP `verify` tool, and Generate's `verify` option. It holds the
 `ChunkMetadataStore` registry, the `DocumentVersionStore`, the shared
 `Arc<HashMap<String, GeneratorEntry>>`, a `TokenCounter`, the `[verify]`
 `VerifyConfig`, `AuthMiddleware` and `AuditLogger`. `ArcanumEngine.verify`
-is an `Option<Arc<VerifyService>>`, built only when `verify.judge` is set
+is an `Option<Arc<VerifyService>>`, built only when the active profile’s `judge` is set
 and a chunk registry exists (a judge without a registry logs at info level and
-disables Verify). `build()` fails with a config error when `verify.judge`
+disables Verify). `build()` fails with a config error when the active profile’s `judge`
 names no generator or a numeric limit is zero. `VerifyError` (`Invalid`,
 `Forbidden`, `Unavailable`, `Upstream`, `InvalidOutput`, `Timeout`,
 `Internal`) maps to the REST statuses 400, 403, 503, 502, 502, 504, 500,
@@ -387,7 +387,7 @@ reports usage, and writes a `generate` audit entry.
 
 1. `VerifyRequest::validate` against the config limits (`Invalid`), then
    `can_access_collection` (`Forbidden`), then the judge is resolved
-   (`request.judge`, else `verify.judge`; an unknown name is `Invalid`).
+   (`request.judge`, else the active profile’s `judge`; an unknown name is `Invalid`).
 2. Each passage's chunks are read from the registry. A chunk of another
    collection or a passage over several document versions is `Invalid`; a
    missing chunk makes the whole passage unavailable. `join_chunks` builds
@@ -444,7 +444,7 @@ Newest first.
   (duplicates credentials and breakers); a Verify-owned breaker (a downed
   upstream would trip one service but not the other).
 - **Consequences**: Generate and Verify trip together when their upstream
-  is down, and `verify.judge` must name a `[generate.generators.*]` entry
+  is down, and the active profile’s `judge` must name a generator in the active profile
   or `build()` fails.
 - **Ref**: 2026-10-03, commit c2042d3.
 

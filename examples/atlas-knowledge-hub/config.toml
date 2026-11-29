@@ -77,6 +77,7 @@ dimension = 768
 provider = "ollama"
 model = "qwen2.5"
 max_output_tokens = 1024
+entity_extraction_instructions = "Use entity types Person, Organization, Team, Product, System, Place or Other. Write entity names exactly as they appear in the text, and use a short verb phrase such as leads or owns for each relation."
 
 [model_routing.profiles.openai]
 embedding = "openai_embedding"

@@ -156,7 +156,7 @@ at `offset_start..offset_end`.
    passages within the limit, each `ref_id` matching `^P\d{1,3}$` and unique,
    each passage with chunk ids. Failures are `Invalid`.
 3. `AuthMiddleware::can_access_collection` (`Forbidden`).
-4. The judge name is `request.judge`, else `verify.judge`; an unknown name is
+4. The judge name is `request.judge`, else the active profile’s `judge`; an unknown name is
    `Invalid`. This happens before any registry read.
 5. `hydrate`: one `get_many` over every requested chunk id. A returned chunk
    in another collection is `Invalid`. A passage with any chunk missing is

@@ -140,3 +140,28 @@ impl arcanum_core::traits::Generator for RoutedGenerator {
         &self.route.provider
     }
 }
+
+pub(crate) struct RoutedReranker {
+    pub client: Arc<dyn arcanum_core::traits::Reranker>,
+    pub route: ModelRoute,
+}
+
+#[async_trait::async_trait]
+impl arcanum_core::traits::Reranker for RoutedReranker {
+    async fn rerank(
+        &self,
+        query: &arcanum_core::types::Query,
+        chunks: Vec<arcanum_core::types::RetrievedChunk>,
+    ) -> arcanum_core::Result<Vec<arcanum_core::types::RetrievedChunk>> {
+        use tracing::Instrument;
+        let span = tracing::info_span!("model_call", role = "reranking", provider = %self.route.provider,
+            model = %self.route.model, outcome = tracing::field::Empty);
+        let result = self
+            .client
+            .rerank(query, chunks)
+            .instrument(span.clone())
+            .await;
+        span.record("outcome", if result.is_ok() { "ok" } else { "error" });
+        result
+    }
+}

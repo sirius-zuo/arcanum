@@ -36,6 +36,7 @@ pub struct ModelConfig {
     pub dimension: Option<usize>,
     pub max_output_tokens: Option<u32>,
     pub reasoning_effort: Option<String>,
+    pub entity_extraction_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

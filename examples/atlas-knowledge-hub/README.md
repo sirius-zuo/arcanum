@@ -77,7 +77,11 @@ Change the model ID or a role binding in the `[model_routing]` section of
 add a generator alias for it and point the profile’s `judge` at that alias.
 To switch the whole stack, set `ARCANUM_MODEL_PROFILE` to another profile.
 Start on a fresh index and re-ingest when the embedding model changes. For
-answer or judge changes, set `ATLAS_KEEP_DATA=1` when keeping the current corpus.
+answer or judge changes, deployments with durable metadata can reuse their
+indexes. Atlas’s demo graph, tree, and chunk registry are in memory. After
+restarting the demo, rebuild the corpus from its original sources.
+`ATLAS_KEEP_DATA=1` retains the files under `data/`, including the version
+database, but cannot restore those in-memory stores.
 
 ---
 

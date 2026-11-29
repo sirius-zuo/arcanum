@@ -228,7 +228,7 @@ truncated to `MAX_HISTORY_CHARS` (4000). The final user turn is
 2. Every entry gets a `CircuitBreaker` named `generator:<name>` (threshold 5,
    reset 30 seconds). With at least one
    generator, `default_generator` must be set and name an entry, and
-   `verify.judge`, when set, must name one too. The same map goes to
+   the active profile’s `judge`, when set, must name one too. The same map goes to
    `VerifyService`, so a judge and an answer model with one name share a
    breaker.
 3. `GenerateService` is built only when `ContextService` exists and the map is

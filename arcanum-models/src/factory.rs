@@ -59,7 +59,13 @@ pub fn endpoint(binding: &ModelBinding) -> Result<String> {
             "base_url must be an HTTP(S) endpoint without credentials, query or fragment".into(),
         ));
     }
-    Ok(url.as_str().trim_end_matches('/').to_owned())
+
+    let base = url.as_str().trim_end_matches('/');
+    if binding.provider.adapter == Adapter::Anthropic && !base.ends_with("/v1") {
+        Ok(format!("{base}/v1"))
+    } else {
+        Ok(base.to_owned())
+    }
 }
 
 pub struct ModelFactory<F> {
@@ -96,6 +102,21 @@ impl<F: Fn(&str) -> Option<String>> ModelFactory<F> {
         {
             return Err(ArcanumError::Config(
                 "unsupported reasoning_effort for adapter".into(),
+            ));
+        }
+        if binding.model.entity_extraction_instructions.is_some() && adapter != Adapter::Ollama {
+            return Err(ArcanumError::Config(
+                "entity_extraction_instructions requires the Ollama adapter".into(),
+            ));
+        }
+        if binding.provider.api_key_env.is_some()
+            && !matches!(
+                adapter,
+                Adapter::Openai | Adapter::Anthropic | Adapter::Mistral | Adapter::OpenaiCompatible
+            )
+        {
+            return Err(ArcanumError::Config(
+                "api_key_env is unsupported by this adapter".into(),
             ));
         }
         let url = endpoint(binding)?;
@@ -163,7 +184,11 @@ impl<F: Fn(&str) -> Option<String>> ModelFactory<F> {
             }
             Anthropic => Arc::new(AnthropicProvider::new(&key, model).at_endpoint(&url)),
             Mistral => Arc::new(MistralProvider::new(&key, model, model, 0).at_endpoint(&url)),
-            Ollama => Arc::new(OllamaProvider::new(&url, model, model, 0)),
+            Ollama => Arc::new(
+                OllamaProvider::new(&url, model, model, 0).with_entity_extraction_instructions(
+                    binding.model.entity_extraction_instructions.clone(),
+                ),
+            ),
             Gliner => Arc::new(GlinerProvider::new(&url)),
             Spacy => Arc::new(SpacyProvider::new(&url)),
             Llm2vec => Arc::new(Llm2VecProvider::new(&url, 0)),
@@ -217,14 +242,17 @@ impl Embedder for DimensionCheckedEmbedder {
     async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vector>> {
         let count = texts.len();
         let vectors = self.inner.embed(texts).await?;
+        let width = if self.dimension == 0 {
+            vectors.first().map_or(0, |vector| vector.0.len())
+        } else {
+            self.dimension
+        };
         if vectors.len() != count
-            || vectors
-                .iter()
-                .any(|vector| vector.0.len() != self.dimension)
+            || (count > 0 && width == 0)
+            || vectors.iter().any(|vector| vector.0.len() != width)
         {
             return Err(ArcanumError::Embedding(format!(
-                "expected {count} vectors with dimension {}",
-                self.dimension
+                "expected {count} vectors with dimension {width}"
             )));
         }
         Ok(vectors)

@@ -103,12 +103,108 @@ async fn a_malformed_embedding_rejects_the_entire_batch() {
             3
         }
     }
-    let embedder = DimensionCheckedEmbedder::new(Arc::new(WrongSecondVector), 3);
-    let error = embedder
-        .embed(vec!["first".into(), "second".into()])
+    for dimension in [3, 0] {
+        let embedder = DimensionCheckedEmbedder::new(Arc::new(WrongSecondVector), dimension);
+        let error = embedder
+            .embed(vec!["first".into(), "second".into()])
+            .await
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("expected 2 vectors with dimension 3"));
+    }
+}
+
+#[tokio::test]
+async fn anthropic_enrichment_uses_the_native_message_path() {
+    use arcanum_core::types::{EnrichIntent, EnrichRequest};
+
+    let mut server = mockito::Server::new_async().await;
+    let request = server
+        .mock("POST", "/gateway/v1/messages")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"content":[{"type":"text","text":"ok"}]}"#)
+        .create_async()
+        .await;
+    let routing = fixture(
+        "anthropic",
+        &format!("{}/gateway", server.url()),
+        Some("MOCK_KEY"),
+    );
+    let selected = routing.select(None, None).unwrap();
+    let client = ModelFactory::new(|_: &str| Some("mock-key".into()))
+        .enricher(&selected.enrichment.unwrap(), false)
+        .unwrap();
+    let output = client
+        .enrich(EnrichRequest {
+            text: "text".into(),
+            intent: EnrichIntent::Summarize,
+            context: None,
+        })
         .await
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("expected 2 vectors with dimension 3"));
+        .unwrap();
+    assert_eq!(output.0, "ok");
+    request.assert_async().await;
+}
+
+#[test]
+fn unsupported_local_credentials_are_rejected_before_lookup() {
+    let config = fixture("ollama", "http://127.0.0.1:12345", Some("UNSUPPORTED_KEY"));
+    let selected = config.select(None, None).unwrap();
+    let result = ModelFactory::new(|_: &str| panic!("must reject before reading a key"))
+        .enricher(&selected.enrichment.unwrap(), false);
+    assert!(matches!(result, Err(err) if err.to_string().contains("api_key_env")));
+}
+
+fn fixture(adapter: &str, base_url: &str, key: Option<&str>) -> ModelRoutingConfig {
+    serde_json::from_value(serde_json::json!({
+        "default_profile":"test",
+        "providers":{"local":{"adapter":adapter,"base_url":base_url,"api_key_env":key}},
+        "models":{"model":{"provider":"local","model":"test-model"}},
+        "profiles":{"test":{"enrichment":"model"}}
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn ollama_preserves_configured_extraction_instructions_and_json_mode() {
+    use arcanum_core::types::{EnrichIntent, EnrichRequest};
+
+    let mut server = mockito::Server::new_async().await;
+    let request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::AllOf(vec![
+            mockito::Matcher::PartialJson(
+                serde_json::json!({"model":"test-model","think":false,"format":"json"}),
+            ),
+            mockito::Matcher::Regex("Use the original spelling for entity names".into()),
+        ]))
+        .with_status(200)
+        .with_body(r#"{"response":"ok"}"#)
+        .create_async()
+        .await;
+    let mut config = fixture("ollama", &server.url(), None);
+    config
+        .models
+        .get_mut("model")
+        .unwrap()
+        .entity_extraction_instructions = Some("Use the original spelling for entity names".into());
+    let binding = config.select(None, None).unwrap().enrichment.unwrap();
+    let client = ModelFactory::new(|_: &str| None)
+        .enricher(&binding, true)
+        .unwrap();
+    assert_eq!(
+        client
+            .enrich(EnrichRequest {
+                text: "Acme".into(),
+                intent: EnrichIntent::ExtractEntities,
+                context: None
+            })
+            .await
+            .unwrap()
+            .0,
+        "ok"
+    );
+    request.assert_async().await;
 }

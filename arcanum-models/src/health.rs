@@ -75,13 +75,15 @@ impl ProviderHealthMonitor {
 pub struct MonitoredEmbedder {
     inner: Arc<dyn Embedder>,
     monitor: Arc<ProviderHealthMonitor>,
+    model_id: String,
 }
 
 impl MonitoredEmbedder {
-    pub fn new(inner: Arc<dyn Embedder>, provider_id: &str) -> Self {
+    pub fn new(inner: Arc<dyn Embedder>, provider_id: &str, model_id: &str) -> Self {
         Self {
             inner,
             monitor: ProviderHealthMonitor::new(provider_id),
+            model_id: model_id.to_owned(),
         }
     }
     pub fn monitor(&self) -> &Arc<ProviderHealthMonitor> {
@@ -94,7 +96,12 @@ impl Embedder for MonitoredEmbedder {
     async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vector>> {
         let start = std::time::Instant::now();
         let provider_id = self.monitor.provider_id.clone();
-        match self.inner.embed(texts).await {
+        use tracing::Instrument;
+        let span = tracing::info_span!("model_call", role = "embedding", provider = %provider_id,
+            model = %self.model_id, outcome = tracing::field::Empty);
+        let result = self.inner.embed(texts).instrument(span.clone()).await;
+        span.record("outcome", if result.is_ok() { "ok" } else { "error" });
+        match result {
             Ok(v) => {
                 self.monitor.record_success(start.elapsed());
                 metrics::counter!("arcanum_model_provider_calls_total", "provider" => provider_id.clone(), "status" => "ok").increment(1);
@@ -162,7 +169,7 @@ mod tests {
             }
         }
         let inner = std::sync::Arc::new(FlakyEmbedder(Default::default()));
-        let me = MonitoredEmbedder::new(inner, "test-provider");
+        let me = MonitoredEmbedder::new(inner, "test-provider", "test-model");
         assert!(me.embed(vec!["a".into()]).await.is_err());
         assert!(me.embed(vec!["a".into()]).await.is_ok());
         let stats = me.monitor().stats();

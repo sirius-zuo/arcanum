@@ -147,7 +147,13 @@ async fn verify_over_full_ingestion_traces_evidence_to_source() {
 
 #[tokio::test]
 async fn judge_switch_uses_selected_endpoint() {
-    use arcanum_core::ArcanumConfig;
+    use arcanum_core::{
+        types::{
+            EnrichIntent, EnrichRequest, GenerateContextOptions, GenerateMode, GenerateRequest,
+            GenerateStatus,
+        },
+        ArcanumConfig,
+    };
     use arcanum_engine::ArcanumEngineBuilder;
 
     let fx = ingest_fixture().await;
@@ -167,12 +173,31 @@ async fn judge_switch_uses_selected_endpoint() {
             "choices":[{"delta":{"content":judge_answer},"finish_reason":"stop"}]
         })
     );
+    let query = "What does Acme Corp build?";
+    let embedding_call = hosted
+        .mock("POST", "/embeddings")
+        .match_body(mockito::Matcher::PartialJson(
+            json!({"model":"hosted-embedding","input":query}),
+        ))
+        .expect_at_least(3)
+        .with_body(json!({"data":[{"embedding":KeywordEmbedder::embed_one(query).0}]}).to_string())
+        .create_async()
+        .await;
+    let enrichment_call = hosted
+        .mock("POST", "/chat/completions")
+        .match_body(mockito::Matcher::PartialJson(
+            json!({"model":"hosted-enrichment"}),
+        ))
+        .expect(3)
+        .with_body(r#"{"choices":[{"message":{"content":"ok"}}]}"#)
+        .create_async()
+        .await;
     let hosted_call = hosted
         .mock("POST", "/chat/completions")
         .match_body(mockito::Matcher::PartialJson(
             json!({"model":"hosted-answer"}),
         ))
-        .expect(2)
+        .expect(5)
         .with_body(&mock_reply)
         .create_async()
         .await;
@@ -181,6 +206,7 @@ async fn judge_switch_uses_selected_endpoint() {
         json!({"type":"content_block_delta","delta":{"type":"text_delta","text":judge_answer}})
     );
     std::env::set_var("ARCANUM_ROUTING_TEST_ANTHROPIC", "routing-fixture-key");
+    std::env::set_var("ARCANUM_ROUTING_TEST_OPENAI", "hosted-fixture-key");
     let reviewer_call = reviewer
         .mock("POST", "/v1/messages")
         .match_header("x-api-key", "routing-fixture-key")
@@ -195,16 +221,18 @@ async fn judge_switch_uses_selected_endpoint() {
         "model_routing": {
             "default_profile":"hosted",
             "providers": {
-                "first":{"adapter":"openai_compatible","base_url":hosted.url()},
+                "first":{"adapter":"openai","base_url":hosted.url(),"api_key_env":"ARCANUM_ROUTING_TEST_OPENAI"},
                 "second":{"adapter":"anthropic","base_url":reviewer.url(),"api_key_env":"ARCANUM_ROUTING_TEST_ANTHROPIC"}
             },
             "models":{
                 "answer":{"provider":"first","model":"hosted-answer","max_output_tokens":100},
+                "vectors":{"provider":"first","model":"hosted-embedding","dimension":64},
+                "enrich":{"provider":"first","model":"hosted-enrichment"},
                 "review":{"provider":"second","model":"unfamiliar-reviewer-v2","max_output_tokens":100}
             },
             "profiles":{
-                "hosted":{"default_generator":"answer","judge":"answer","generators":{"answer":"answer"}},
-                "reviewed":{"default_generator":"answer","judge":"review","generators":{"answer":"answer","review":"review"}}
+                "hosted":{"embedding":"vectors","enrichment":"enrich","default_generator":"answer","judge":"answer","generators":{"answer":"answer"}},
+                "reviewed":{"embedding":"vectors","enrichment":"enrich","default_generator":"answer","judge":"review","generators":{"answer":"answer","review":"review"}}
             }
         }
     })).unwrap();
@@ -224,10 +252,51 @@ async fn judge_switch_uses_selected_endpoint() {
             .auth_secret("a-32-char-secret-for-testing-ok!")
             .version_store(fx.version_store.clone())
             .chunk_metadata_store(fx.chunk_metadata.clone())
+            .vector_store(fx.vector_store.clone())
             .build()
             .await
             .unwrap();
         assert_eq!(engine.models().default_generator.as_deref(), Some("answer"));
+        let enriched = engine
+            .models()
+            .enricher()
+            .unwrap()
+            .enrich(EnrichRequest {
+                text: "An evaluation example".into(),
+                intent: EnrichIntent::Custom("faithfulness".into()),
+                context: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(enriched.0, "ok");
+        let answer = engine
+            .generate
+            .as_ref()
+            .unwrap()
+            .generate(
+                GenerateRequest {
+                    collection_id: COLLECTION.into(),
+                    mode: GenerateMode::Answer,
+                    query: Some(query.into()),
+                    messages: None,
+                    generator: None,
+                    max_tokens: None,
+                    temperature: None,
+                    instructions: None,
+                    context: GenerateContextOptions {
+                        token_budget: Some(600),
+                        background_share: None,
+                        candidate_k: None,
+                    },
+                    stream: false,
+                    verify: false,
+                },
+                &claims,
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.outcome.status, GenerateStatus::Ok);
+        assert_eq!(answer.outcome.generator.model, "hosted-answer");
         let result = engine
             .verify
             .as_ref()
@@ -249,6 +318,8 @@ async fn judge_switch_uses_selected_endpoint() {
             .unwrap();
         assert_eq!(result.judge.model, expected);
     }
+    embedding_call.assert_async().await;
+    enrichment_call.assert_async().await;
     hosted_call.assert_async().await;
     reviewer_call.assert_async().await;
 }

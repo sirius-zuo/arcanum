@@ -953,19 +953,18 @@ impl ArcanumEngineBuilder {
                     .collect(),
             )?;
             let dimension = client.dimension();
-            let client: Arc<dyn Embedder> = if dimension == 0 {
-                client
-            } else {
-                Arc::new(arcanum_models::factory::DimensionCheckedEmbedder::new(
-                    client, dimension,
-                ))
-            };
-            let provider = models
+            let client = Arc::new(arcanum_models::factory::DimensionCheckedEmbedder::new(
+                client, dimension,
+            ));
+            let (provider, model) = models
                 .embedding
                 .as_ref()
-                .map_or("injected", |route| route.provider.as_str());
-            let monitored: Arc<dyn Embedder> =
-                Arc::new(arcanum_models::MonitoredEmbedder::new(client, provider));
+                .map_or(("injected", "embedder"), |route| {
+                    (route.provider.as_str(), route.model.as_str())
+                });
+            let monitored: Arc<dyn Embedder> = Arc::new(arcanum_models::MonitoredEmbedder::new(
+                client, provider, model,
+            ));
             let wrapped: Arc<dyn Embedder> = match (
                 &self.config.embedding.cache_redis_url,
                 &self.embedding_identity,
@@ -1140,7 +1139,14 @@ impl ArcanumEngineBuilder {
             orchestrator = orchestrator.with_query_transformer(t.clone());
         }
         if let Some(r) = &self.reranker {
-            orchestrator = orchestrator.with_reranker(r.clone());
+            let r: Arc<dyn Reranker> = match &models.reranker {
+                Some(route) => Arc::new(crate::model_routing::RoutedReranker {
+                    client: r.clone(),
+                    route: route.clone(),
+                }),
+                None => r.clone(),
+            };
+            orchestrator = orchestrator.with_reranker(r);
         }
         if let Some(threshold) = self.dedup_threshold {
             orchestrator = orchestrator.with_dedup_threshold(threshold);

@@ -9,6 +9,7 @@ pub struct OllamaProvider {
     dimension: usize,
     generate_model: String,
     client: reqwest::Client,
+    entity_extraction_instructions: Option<String>,
 }
 
 impl OllamaProvider {
@@ -19,7 +20,15 @@ impl OllamaProvider {
             dimension,
             generate_model: generate_model.to_string(),
             client: reqwest::Client::new(),
+            entity_extraction_instructions: None,
         }
+    }
+    pub(crate) fn with_entity_extraction_instructions(
+        mut self,
+        instructions: Option<String>,
+    ) -> Self {
+        self.entity_extraction_instructions = instructions;
+        self
     }
 }
 
@@ -92,7 +101,17 @@ impl TextEnricher for OllamaProvider {
     #[instrument(skip(self, request), fields(model = %self.generate_model, intent = ?request.intent), err)]
     async fn enrich(&self, request: EnrichRequest) -> Result<EnrichedText> {
         let start = std::time::Instant::now();
-        let prompt = build_prompt_for_enricher(&request);
+        let entities = matches!(request.intent, EnrichIntent::ExtractEntities);
+        let prompt = match self
+            .entity_extraction_instructions
+            .as_deref()
+            .filter(|_| entities)
+        {
+            Some(instructions) => {
+                format!("{instructions}\n\n{}", build_prompt_for_enricher(&request))
+            }
+            None => build_prompt_for_enricher(&request),
+        };
         let result = self
             .client
             .post(format!("{}/api/generate", self.base_url))
@@ -101,7 +120,7 @@ impl TextEnricher for OllamaProvider {
                 prompt,
                 stream: false,
                 think: false,
-                format: matches!(request.intent, EnrichIntent::ExtractEntities).then_some("json"),
+                format: entities.then_some("json"),
             })
             .send()
             .await
