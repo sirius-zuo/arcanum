@@ -24,8 +24,7 @@ export interface Bootstrap {
   orchestration_mode: string
   generators: GeneratorInfo[]
   judge: string | null
-  anthropic_enabled: boolean
-  ollama_url: string
+  model_profile: string | null
   mcp_port: number
   features: Features
 }

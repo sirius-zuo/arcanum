@@ -3,7 +3,7 @@
 //! Developer portal search — Standard ingestion, Static retrieval ([Vector, BM25]).
 //!
 //! Run:
-//!   OLLAMA_URL=http://localhost:11434 cargo run
+//!   ARCANUM_MODEL_PROFILE=local cargo run
 //!   Open: http://localhost:5173 (dev) or http://localhost:8080 (prod)
 //!
 //! See BUILD.md to switch to production stores.
@@ -12,40 +12,42 @@ use anyhow::Result;
 use arcanum_core::config::ArcanumConfig;
 use arcanum_engine::ArcanumEngineBuilder;
 use arcanum_ingestion::{LocalSnapshotStore, SqliteDocumentVersionStore};
-use arcanum_vector::LanceDbStore;
-use arcanum_models::OllamaProvider;
 use arcanum_server::build_app;
+use arcanum_vector::LanceDbStore;
+use axum::Router;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::services::{ServeDir, ServeFile};
-use axum::Router;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let _telemetry = arcanum_telemetry::init(arcanum_telemetry::TelemetryConfig::from_env());
 
-    let port   = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let secret = std::env::var("ARCANUM_AUTH_SECRET")
         .unwrap_or_else(|_| "arcanum-dev-secret-minimum-32chars!!".into());
-    let ollama = std::env::var("OLLAMA_URL")
-        .unwrap_or_else(|_| "http://localhost:11434".into());
 
-    let config = ArcanumConfig::from_file(std::path::Path::new("config.toml"))
-        .unwrap_or_default();
+    let config =
+        ArcanumConfig::from_file(&arcanum_core::config::deployment_config_path("config.toml"))?;
+    let builder = ArcanumEngineBuilder::new(config)
+        .auth_secret(&secret)
+        .prepare_models()?;
+    let models = builder.models();
+    anyhow::ensure!(
+        models.embedding_dimension().is_some(),
+        "an embedding model is required"
+    );
 
     std::fs::create_dir_all("data")?;
 
     // Dev version store — persists version history across restarts so dedup works.
     // Switch to PostgresDocumentVersionStore for production.
-    let version_store  = Arc::new(SqliteDocumentVersionStore::open("data/versions.db").await?);
+    let version_store = Arc::new(SqliteDocumentVersionStore::open("data/versions.db").await?);
     let snapshot_store = Arc::new(LocalSnapshotStore::new("data/snapshots"));
-    let vector_store   = Arc::new(LanceDbStore::new("data/devforge.lance").await?);
-    let embedder       = Arc::new(OllamaProvider::new(&ollama, "nomic-embed-text", "nomic-embed-text"));
+    let vector_store = Arc::new(LanceDbStore::new("data/devforge.lance").await?);
 
-    let engine = ArcanumEngineBuilder::new(config)
-        .auth_secret(&secret)
+    let engine = builder
         .vector_store(vector_store)
-        .embedder(embedder)
         .version_store(version_store)
         .snapshot_store(snapshot_store)
         .build()
@@ -63,8 +65,7 @@ async fn main() -> Result<()> {
     let mut app: Router = build_app(Some(engine));
     if !is_dev && std::path::Path::new("ui/dist").exists() {
         app = app.fallback_service(
-            ServeDir::new("ui/dist")
-                .fallback(ServeFile::new("ui/dist/index.html"))
+            ServeDir::new("ui/dist").fallback(ServeFile::new("ui/dist/index.html")),
         );
     }
 

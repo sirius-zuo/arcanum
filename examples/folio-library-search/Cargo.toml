@@ -12,7 +12,6 @@ arcanum-engine     = { path = "../../arcanum-engine" }
 arcanum-server     = { path = "../../arcanum-server" }
 arcanum-core       = { path = "../../arcanum-core" }
 arcanum-vector     = { path = "../../arcanum-vector" }
-arcanum-models     = { path = "../../arcanum-models" }
 arcanum-graph      = { path = "../../arcanum-graph" }
 arcanum-tree       = { path = "../../arcanum-tree" }
 arcanum-ingestion  = { path = "../../arcanum-ingestion" }

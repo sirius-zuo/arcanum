@@ -42,13 +42,10 @@ Dev mode uses LanceDB, in-memory graph, tree and chunk-metadata stores, and a SQ
 
 - Rust stable toolchain
 - Node.js 18+
-- [Ollama](https://ollama.ai):
-  ```bash
-  ollama pull nomic-embed-text
-  ollama pull qwen2.5
-  ```
-  `qwen2.5` is the default chat and enrichment model. To use another model, pull it and set `ATLAS_CHAT_MODEL` and `ATLAS_ENRICH_MODEL` (see [Environment variables](#environment-variables)). The embedding model is fixed at `nomic-embed-text` (768 dimensions).
-- Optional: `ANTHROPIC_API_KEY`. When set, Atlas adds a `claude` generator and makes it both the default generator and the judge.
+- An OpenAI API key in the server environment as `OPENAI_API_KEY`. Atlas’s
+  checked-in profile uses OpenAI for all four model roles.
+- For the optional local profile, run Ollama with `nomic-embed-text` and
+  `qwen2.5` installed and select `ARCANUM_MODEL_PROFILE=ollama`.
 
 No docling-serve is needed: the sample corpus is Markdown, so preprocessing is the identity.
 
@@ -72,6 +69,15 @@ make run     # ./target/release/atlas-knowledge-hub
 The binary serves the built UI from `ui/dist/` on `http://localhost:8080/`. Run it from this directory, because it reads `config.toml` and `samples/` relative to the working directory.
 
 Other targets: `make test` (cargo tests and UI tests), `make smoke` (end-to-end script against a running Atlas; set `ATLAS_URL` if it is not on `http://localhost:8080`), `make clean`.
+
+## Switch models
+
+Change the model ID or a role binding in the `[model_routing]` section of
+`config.toml`, then restart the same binary. For a separately configurable judge,
+add a generator alias for it and point the profile’s `judge` at that alias.
+To switch the whole stack, set `ARCANUM_MODEL_PROFILE` to another profile.
+Start on a fresh index and re-ingest when the embedding model changes. For
+answer or judge changes, set `ATLAS_KEEP_DATA=1` when keeping the current corpus.
 
 ---
 
@@ -124,10 +130,9 @@ Read by `Settings::from_env` in `src/settings.rs` unless noted.
 | `ATLAS_HOST` | `127.0.0.1` | Interface the HTTP server binds. Loopback by default; set `0.0.0.0` only on a trusted network (see [Security](#security-read-this-before-widening-the-bind)) |
 | `PORT` | `8080` | HTTP port (API, `/demo` routes, built UI) |
 | `MCP_PORT` | `8081` | MCP server port (always bound on all interfaces, see Security) |
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama base URL |
-| `ATLAS_CHAT_MODEL` | `qwen2.5` | Local generator and judge model |
-| `ATLAS_ENRICH_MODEL` | `qwen2.5` | Model used for enrichment during ingestion |
-| `ANTHROPIC_API_KEY` | unset | Adds the `claude` generator and judge |
+| `ARCANUM_MODEL_PROFILE` | `openai` | Active model profile |
+| `ARCANUM_CONFIG_FILE` | `config.toml` | Deployment configuration path |
+| `OPENAI_API_KEY` | unset | Required in OpenAI mode |
 | `ARCANUM_AUTH_SECRET` | `arcanum-dev-secret-minimum-32chars!!` | Secret used to sign API keys (32+ characters) |
 | `ATLAS_KEEP_DATA` | unset | Any value other than empty, `0` or `false` keeps `data/` across restarts |
 | `ATLAS_PIPELINE` | `full` | Ingestion pipeline template for the sample loader (read in `src/demo/ingest.rs`) |
@@ -175,7 +180,7 @@ Atlas is a local demo, not a hardened service.
 
 - **Data resets on every start.** `data/` is wiped at startup unless `ATLAS_KEEP_DATA` is set. The graph, tree and chunk registry are in memory and are not persisted either, so keeping `data/` alone does not restore them.
 - **Local model quality.** A small local model gives weaker answers, enrichment and judging than a hosted one. For better results use a larger Ollama model or set `ANTHROPIC_API_KEY`. The prepared flawed answers do not depend on the answer model, only on the judge.
-- **Reasoning models (observed with Ollama 0.34.2 and `qwen3.6:35b-a3b-nvfp4`).** Their thinking is streamed separately and used up the whole token budget, so answers were empty and the judge returned nothing. Atlas works around it in two places: the chat and judge client sends `reasoning_effort: "none"` (Ollama 0.34.2 honored it on `/v1/chat/completions`; `think: false` was ignored there) and retries once without it if Ollama answers 400, and enrichment goes through a loopback shim (`src/ollama_shim.rs`) that adds `think: false` to `/api/generate`. Other Ollama versions were not tested; models without a thinking mode ignore both fields. Without the shim the `full` pipeline took 5 to 6 minutes per enrichment call on that model and concurrent calls got HTTP 500. The shim also replaces the framework's entity extraction prompt, which names no JSON keys: the model answered with its own keys inside a code fence, the framework silently parsed that as empty and the graph stayed empty. With the shim, the full pipeline on `qwen3.6:35b-a3b-nvfp4` ingested the ten documents in about 12 minutes and produced a graph of about 100 entities and 34 relations (small models extract few relations).
+- **Ollama reasoning.** The local adapter disables thinking for enrichment and attempts to disable it for generation. If Ollama rejects the generation option, the adapter retries that request with the same model and without the optional field.
 - **Slow local models.** The `full` pipeline calls the enricher many times, and local generation and judging are slow. `config.toml` raises the generate and verify timeouts for this reason. The Library shows live progress.
 - **Metrics need traffic.** Atlas installs the Prometheus recorder at startup, so the Admin metrics cards fill in as you use the app. Before the first requests the page shows a "no metrics" state with a Check again button.
 - **The engine rate limits a key to 120 requests a minute.** Atlas polls slowly (every 8 s per pending operation, plus socket nudges) and the smoke script paces itself; hammering the API from other scripts with the demo key can return 429.

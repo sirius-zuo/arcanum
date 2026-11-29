@@ -73,9 +73,6 @@ strategy = "fixed"
 params   = { chunk_size = 1024, overlap = 128 }
 
 [embedding]
-provider   = "ollama"
-model_id   = "nomic-embed-text"
-dimension  = 768
 batch_size = 32
 
 [retrieval]
@@ -93,18 +90,6 @@ tree_enabled     = true
 [context]
 default_token_budget = 4000
 default_candidate_k  = 50
-
-[generate]
-default_generator = "smart"
-
-[generate.generators.smart]
-protocol          = "anthropic"            # anthropic | openai_compatible
-model             = "claude-sonnet-5-5"
-api_key_env       = "ANTHROPIC_API_KEY"
-max_output_tokens = 4096
-
-[verify]
-judge = "smart"   # a name from [generate.generators.*]; absent = Verify disabled
 
 [admin]
 portal_enabled       = true
@@ -180,27 +165,59 @@ use arcanum_tree::postgres::PgTreeStore;
 let tree_store = PgTreeStore::connect(&database_url).await?;
 ```
 
-### Embedder
+### Model routing
 
-Arcanum ships adapters for Ollama (local) and OpenAI-compatible APIs. Both implement `Embedder` identically from the engine's perspective.
+Use `model_routing` in the deployment TOML or YAML. Each provider declaration
+selects an adapter and optional endpoint and credential variable. Each model
+entry identifies the upstream model and its options. A profile assigns these
+entries to the roles the deployment uses.
 
-```rust
-use arcanum_models::ollama::OllamaEmbedder;
-use arcanum_models::openai::OpenAIEmbedder;
+```toml
+[model_routing]
+default_profile = "local"
 
-// Local Ollama
-let embedder = OllamaEmbedder::new("http://localhost:11434", "nomic-embed-text", 768);
+[model_routing.providers.ollama]
+adapter = "ollama"
+base_url = "http://localhost:11434"
 
-// OpenAI-compatible (also works for Azure, Together AI, etc.)
-let embedder = OpenAIEmbedder::new(
-    "https://api.openai.com/v1",
-    &api_key,
-    "text-embedding-3-small",
-    1536,
-);
+[model_routing.models.embedding]
+provider = "ollama"
+model = "nomic-embed-text"
+dimension = 768
+
+[model_routing.models.chat]
+provider = "ollama"
+model = "qwen2.5"
+max_output_tokens = 2048
+
+[model_routing.profiles.local]
+embedding = "embedding"
+enrichment = "chat"
+default_generator = "answer"
+judge = "review"
+
+[model_routing.profiles.local.generators]
+answer = "chat"
+review = "chat"
 ```
 
----
+To change just the judge, add another text model entry and point `review` at it.
+To change the entire setup, choose `ARCANUM_MODEL_PROFILE` and restart. Set
+`ARCANUM_CONFIG_FILE` to use a deployment file outside the working directory.
+A library host can use `.model_profile("local")` to select a profile for one
+engine. Catalog entries only require credentials when used by the active
+profile. Use the resolved dispatcher from `engine.models().enricher()` when
+constructing a `StandardEvaluator`.
+
+#### Rebuild for an embedding change
+
+A new embedding model or vector space requires fresh indexes even if its
+dimensions match. Stop the affected deployment’s writers and confirm the original
+documents are available. Start the selected profile against a fresh database and
+index directory, or clear only that deployment’s generated stores. Initialize
+the collections, re-ingest the source documents, and confirm retrieval returns
+grounded results. Redis embedding entries are namespaced by the selected
+embedding identity. An answer model or judge change can reuse the existing index.
 
 ## 4. Wiring the Engine
 
@@ -213,14 +230,12 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = ArcanumConfig::from_file("config.toml")?;
+    let config = ArcanumConfig::from_file(std::path::Path::new("config.toml"))?;
 
     let engine = ArcanumEngine::builder()
         .config(config)
         .auth_secret(std::env::var("ARCANUM_AUTH_SECRET")?)
         .vector_store(Arc::new(lance_store))
-        .embedder(Arc::new(ollama_embedder))
-        .enricher(Arc::new(llm_enricher))       // enables contextual + graph entity extraction
         .graph_store(Arc::new(neo4j_store))     // enables graph ingestion + retrieval
         .tree_store(Arc::new(pg_tree_store))    // enables RAPTOR ingestion + retrieval
         .secret_store(Arc::new(vault_store))    // enables hot-reload from Vault
@@ -231,7 +246,7 @@ async fn main() -> anyhow::Result<()> {
     // engine.retrieval   — RetrievalService
     // engine.context     — Option<ContextService>   (needs a chunk registry)
     // engine.generate    — Option<GenerateService>  (needs a chunk registry and a generator)
-    // engine.verify      — Option<VerifyService>    (needs a chunk registry and [verify].judge)
+    // engine.verify      — Option<VerifyService>    (needs a chunk registry and the active profile’s judge)
     // engine.experiment  — ExperimentService
     // engine.collection  — CollectionService
     // engine.auth        — AuthService
@@ -246,7 +261,7 @@ async fn main() -> anyhow::Result<()> {
 3. Builds `PerBackendChunkers` from `ingestion.chunking`.
 4. Creates the document registry and ingestion worker pool.
 5. Wires retrievers based on which stores are present.
-6. Builds the generators from `[generate.generators.*]`, then `ContextService`, `VerifyService` and `GenerateService` when their prerequisites exist. Verify and Generate share one generator map, so a judge and an answer model that name the same generator share its circuit breaker.
+6. Builds the generators from the active model profile, then `ContextService`, `VerifyService` and `GenerateService` when their prerequisites exist. Verify and Generate share one generator map, so a judge and an answer model that name the same generator share its circuit breaker.
 7. Starts background tasks: secret reload loop, experiment eval loop.
 
 Any misconfiguration (bad strategy name, dimension mismatch, missing Postgres connection string in `production` mode) is returned from `build()` as an error, not discovered later.
@@ -538,8 +553,8 @@ Search returns scored chunks. Three further endpoints turn them into an answer y
 | Step | Endpoint | Needs |
 |---|---|---|
 | Pack numbered passages into a token budget | `POST /api/v1/context` | chunk registry (`chunk_metadata_store`) |
-| Answer with inline `[P1]` citations, streamed or not | `POST /api/v1/generate` | + a generator (`[generate.generators.*]`) |
-| Check an answer sentence by sentence against passages | `POST /api/v1/verify`, or `"verify": true` on Generate | + a judge (`[verify].judge`) |
+| Answer with inline `[P1]` citations, streamed or not | `POST /api/v1/generate` | + a generator in the active model profile |
+| Check an answer sentence by sentence against passages | `POST /api/v1/verify`, or `"verify": true` on Generate | + a judge (`the active profile’s judge`) |
 
 Without the prerequisite, the endpoint returns HTTP 503 with a message naming what is missing; nothing else in the engine changes. The same three are exposed as the MCP tools `get_context`, `generate` and `verify`.
 
@@ -562,7 +577,7 @@ Verify returns an overall `pass` or `fail`, a verdict per sentence (`supported`,
 
 Operational notes:
 
-- **The judge is just a generator.** Point `[verify].judge` at a cheaper or stronger model than the one that writes answers. A request can override it with the `judge` field.
+- **The judge is just a generator.** Point `the active profile’s judge` at a cheaper or stronger model than the one that writes answers. A request can override it with the `judge` field.
 - **Judge failures never change an answer.** On Generate with `verify: true`, a judge error appears as `verification: {"status": "error", ...}` while the answer is delivered as usual.
 - **Verification is bounded.** Answers over `max_answer_chars`, more than `max_passages` passages, passages over the judge input budget, or answers needing more than 25 judge batches are rejected with a 400. See the [Verify API](README.md#verify-api) section for the limits.
 - **Monitor the judge.** Watch `arcanum_verify_judge_calls_total{result}` and the `arcanum_circuit_breaker_state` gauge for breaker trips.
@@ -1013,10 +1028,9 @@ ARCANUM_VECTOR__LANCEDB__PATH=s3://your-bucket/vectors
 AWS_ACCESS_KEY_ID=...
 AWS_SECRET_ACCESS_KEY=...
 
-# Embedding
-ARCANUM_EMBEDDING__PROVIDER=ollama
-ARCANUM_EMBEDDING__MODEL_ID=nomic-embed-text
-ARCANUM_EMBEDDING__BASE_URL=http://ollama:11434
+# Model routing
+ARCANUM_CONFIG_FILE=/etc/arcanum/config.toml
+ARCANUM_MODEL_PROFILE=production
 
 # Graph (optional)
 NEO4J_URI=bolt://neo4j:7687

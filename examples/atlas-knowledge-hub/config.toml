@@ -1,7 +1,6 @@
 # Atlas startup config, read from the directory Atlas runs in. A missing or malformed file is a
-# startup error. Every table below mirrors a real `arcanum_core::ArcanumConfig` field; tables
-# that struct requires in full list every field. Atlas overrides orchestration_mode and the
-# generate/verify generator names in code (src/engine_setup.rs).
+# startup error. The model_routing section selects model providers and roles. The other tables
+# configure the underlying Arcanum engine.
 
 [global]
 runtime_mode = "Development"
@@ -11,9 +10,6 @@ top_k = 5
 orchestration_mode = "ParallelFusion"
 
 [embedding]
-provider    = "ollama"
-model_id    = "nomic-embed-text"
-dimension   = 768
 batch_size  = 32
 parallelism = 4
 
@@ -33,7 +29,6 @@ default_candidate_k  = 50
 rewrite_max_messages = 6
 
 [generate]
-default_generator        = "local"
 default_max_tokens       = 1024
 summarize_token_budget   = 8000
 history_max_messages     = 10
@@ -42,17 +37,7 @@ no_context_answer        = "No relevant information was found in the collection.
 first_token_timeout_secs = 120
 total_timeout_secs       = 300
 
-# Atlas registers the "local" generator in code (src/engine_setup.rs, src/ollama_generator.rs)
-# and replaces this entry: the model comes from ATLAS_CHAT_MODEL and the endpoint from
-# OLLAMA_URL. It stays here so the file is a complete example of the schema.
-[generate.generators.local]
-protocol          = "openai_compatible"
-model             = "qwen2.5"
-base_url          = "http://localhost:11434/v1"
-max_output_tokens = 1024
-
 [verify]
-judge                    = "local"
 max_answer_chars         = 20000
 max_passages             = 50
 max_judge_input_tokens   = 24000
@@ -60,3 +45,53 @@ max_sentences_per_batch  = 40
 judge_max_output_tokens  = 8192
 # Local judges are slow; a hosted judge can use the default (90).
 judge_timeout_secs       = 300
+
+[model_routing]
+default_profile = "openai"
+
+[model_routing.providers.openai]
+adapter = "openai"
+api_key_env = "OPENAI_API_KEY"
+
+[model_routing.providers.ollama]
+adapter = "ollama"
+base_url = "http://localhost:11434"
+
+[model_routing.models.openai_embedding]
+provider = "openai"
+model = "text-embedding-3-small"
+dimension = 1536
+
+[model_routing.models.openai_text]
+provider = "openai"
+model = "gpt-6-luna"
+reasoning_effort = "none"
+max_output_tokens = 1024
+
+[model_routing.models.local_embedding]
+provider = "ollama"
+model = "nomic-embed-text"
+dimension = 768
+
+[model_routing.models.local_text]
+provider = "ollama"
+model = "qwen2.5"
+max_output_tokens = 1024
+
+[model_routing.profiles.openai]
+embedding = "openai_embedding"
+enrichment = "openai_text"
+default_generator = "openai"
+judge = "openai"
+
+[model_routing.profiles.openai.generators]
+openai = "openai_text"
+
+[model_routing.profiles.ollama]
+embedding = "local_embedding"
+enrichment = "local_text"
+default_generator = "local"
+judge = "local"
+
+[model_routing.profiles.ollama.generators]
+local = "local_text"

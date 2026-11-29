@@ -1,7 +1,7 @@
 use crate::common::{ingest_and_wait, test_state};
 use arcanum_core::types::ChunkId;
 use atlas::demo::eval::first_relevant_rank;
-use atlas::demo::{demo_router, OllamaProbe};
+use atlas::demo::{demo_router, ModelProbe};
 use atlas::samples::{load_manifest, GoldenQuery};
 use axum::body::Body;
 use axum::Router;
@@ -15,9 +15,12 @@ use tower::ServiceExt;
 struct NoProbe;
 
 #[async_trait::async_trait]
-impl OllamaProbe for NoProbe {
-    async fn tags(&self) -> Result<Vec<String>, String> {
-        Ok(vec![])
+impl ModelProbe for NoProbe {
+    async fn tags(
+        &self,
+        _route: &arcanum_engine::model_routing::ModelRoute,
+    ) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(vec![]))
     }
 }
 

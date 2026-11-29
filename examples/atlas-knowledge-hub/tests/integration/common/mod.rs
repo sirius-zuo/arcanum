@@ -5,8 +5,9 @@ use arcanum_core::traits::{Embedder, Generator, ScriptStep, ScriptedGenerator, S
 use arcanum_core::types::{
     CollectionId, IngestionReport, IngestionSubmission, OperationStatus, Vector,
 };
+use arcanum_engine::ArcanumEngineBuilder;
 use atlas::engine_setup::COLLECTION;
-use atlas::{build_state, AtlasState, ModelDeps, Settings};
+use atlas::{build_state_in, AtlasState, Settings};
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -47,7 +48,7 @@ impl Embedder for FakeEmbedder {
 
 /// Offline model dependencies: fake embedder, no enricher, one scripted generator `local`
 /// that is also the judge.
-pub fn models() -> ModelDeps {
+pub fn models(builder: ArcanumEngineBuilder) -> ArcanumEngineBuilder {
     let gen: Arc<dyn Generator> = Arc::new(ScriptedGenerator::new(
         "m",
         vec![
@@ -55,14 +56,14 @@ pub fn models() -> ModelDeps {
             ScriptStep::Done(StopReason::EndTurn),
         ],
     ));
-    ModelDeps {
-        embedder: Arc::new(FakeEmbedder),
-        embed_dimension: 8,
-        enricher: None,
-        generators: vec![("local".into(), gen, 512)],
-        default_generator: "local".into(),
-        judge: Some("local".into()),
-    }
+    let mut config = arcanum_core::ArcanumConfig::default();
+    config.retrieval.orchestration_mode = arcanum_core::config::OrchestrationMode::ParallelFusion;
+    config.generate.default_generator = Some("local".into());
+    config.verify.judge = Some("local".into());
+    builder
+        .config(config)
+        .embedder(Arc::new(FakeEmbedder))
+        .generator("local", gen, 512)
 }
 
 /// An offline state over a fresh temp data dir. Keep the `TempDir` alive for the test.
@@ -71,9 +72,13 @@ pub async fn test_state() -> (Arc<AtlasState>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let state = {
         let _env = env_guard();
-        build_state(Settings::for_tests(dir.path().join("data")), models())
-            .await
-            .unwrap()
+        build_state_in(
+            std::path::Path::new("."),
+            Settings::for_tests(dir.path().join("data")),
+            models,
+        )
+        .await
+        .unwrap()
     };
     (Arc::new(state), dir)
 }

@@ -18,21 +18,21 @@ use axum::Router;
 use std::sync::Arc;
 
 pub use auth::{require_key, DemoError};
-pub use health::{HttpOllamaProbe, OllamaProbe};
+pub use health::{HttpModelProbe, ModelProbe};
 
 /// Everything a demo route needs.
 #[derive(Clone)]
 pub struct DemoCtx {
     pub state: Arc<AtlasState>,
     pub manifest: Arc<Manifest>,
-    pub probe: Arc<dyn OllamaProbe>,
+    pub probe: Arc<dyn ModelProbe>,
 }
 
 /// Mounts every `/demo` route. Later tasks add one `.route(..)` line per endpoint.
 pub fn demo_router(
     state: Arc<AtlasState>,
     manifest: Arc<Manifest>,
-    probe: Arc<dyn OllamaProbe>,
+    probe: Arc<dyn ModelProbe>,
 ) -> Router {
     let ctx = DemoCtx {
         state,

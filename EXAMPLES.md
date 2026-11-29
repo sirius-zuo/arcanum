@@ -52,7 +52,9 @@ examples/<example-name>/
         └── pages/
 ```
 
-**Dependencies** (`Cargo.toml`): Standard examples (Devforge, Meridian, Canopy) depend on `arcanum-engine`, `arcanum-server`, `arcanum-core`, `arcanum-vector`, `arcanum-models`, `arcanum-ingestion`, `arcanum-telemetry`. Full-pipeline examples (Helix, Vantage, Folio) add `arcanum-graph` and `arcanum-tree`; Folio additionally adds `arcanum-evidence` for its evidence resolver.
+All example launchers load their model profile from `config.toml` or `ARCANUM_CONFIG_FILE`. Select a different setup with `ARCANUM_MODEL_PROFILE`. See the [shared configuration guide](DEVELOPMENT.md#model-routing).
+
+**Dependencies** (`Cargo.toml`): Standard examples (Devforge, Meridian, Canopy) depend on `arcanum-engine`, `arcanum-server`, `arcanum-core`, `arcanum-vector`, `arcanum-ingestion`, `arcanum-telemetry`. Full-pipeline examples (Helix, Vantage, Folio) add `arcanum-graph` and `arcanum-tree`; Folio additionally adds `arcanum-evidence` for its evidence resolver.
 
 **`main.rs` pattern:** load `config.toml` (fall back to `ArcanumConfig::default()`) → construct dev stores (with comments pointing to the production alternative; see each example's `BUILD.md`) → `ArcanumEngineBuilder::new(config)` with the stores → mint a real admin API key via `engine.auth.generate_admin_key(...)` and write it to `.arcanum-dev-key` / `ui/.env.development` (a fabricated key string would fail `validate_api_key`) → `arcanum_server::build_app(Some(engine))` → serve `ui/dist/` as a SPA fallback if it exists, otherwise print the Vite dev URL.
 

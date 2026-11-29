@@ -8,11 +8,11 @@ name = "helix-research-copilot"
 path = "src/main.rs"
 
 [dependencies]
+arcanum-ingestion = { path = "../../arcanum-ingestion" }
 arcanum-engine     = { path = "../../arcanum-engine" }
 arcanum-server     = { path = "../../arcanum-server" }
 arcanum-core       = { path = "../../arcanum-core" }
 arcanum-vector     = { path = "../../arcanum-vector" }
-arcanum-models     = { path = "../../arcanum-models" }
 arcanum-graph      = { path = "../../arcanum-graph" }
 arcanum-tree       = { path = "../../arcanum-tree" }
 tokio              = { version = "1", features = ["full"] }

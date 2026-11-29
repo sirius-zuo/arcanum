@@ -1,18 +1,16 @@
 use anyhow::{Context, Result};
-use atlas::demo::HttpOllamaProbe;
+use atlas::demo::HttpModelProbe;
 use atlas::samples::load_manifest;
-use atlas::{assemble_app, build_state, ModelDeps, Settings};
+use atlas::{assemble_app, build_state, Settings};
 use std::path::Path;
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Record engine metrics into the registry the engine's /metrics endpoint renders.
-    // A recorder may already be installed (tests, embedding); that is not an error.
-    let _ = metrics_prometheus::try_install();
-    let settings = Settings::from_env();
-    let models = ModelDeps::ollama(&settings);
-    let state = Arc::new(build_state(settings, models).await?);
+    let _telemetry = arcanum_telemetry::init(arcanum_telemetry::TelemetryConfig::from_env());
+    let settings = Settings::from_env()?;
+    let state = Arc::new(build_state(settings).await?);
+    let probe = Arc::new(HttpModelProbe::new()?);
     let s = &state.settings;
     let manifest = Arc::new(load_manifest(Path::new("samples")).context("load samples")?);
 
@@ -25,7 +23,6 @@ async fn main() -> Result<()> {
         }
     });
 
-    let probe = Arc::new(HttpOllamaProbe::new(&s.ollama_url));
     let app = assemble_app(state.clone(), manifest, probe);
     // IPv6 literals need brackets in a socket address and in a URL.
     let shown = if s.host.contains(':') && !s.host.starts_with('[') {
@@ -50,11 +47,19 @@ async fn main() -> Result<()> {
         s.host
     );
     println!("  MCP:      http://localhost:{}/mcp", s.mcp_port);
-    println!("  Ollama:   {}", s.ollama_url);
+    let models = state.engine.models();
     println!(
-        "  Models:   chat {}, embed nomic-embed-text, enrich {}",
-        s.chat_model, s.enrich_model
+        "  Model profile: {}",
+        models.profile.as_deref().unwrap_or("custom")
     );
+    for (role, route) in [
+        ("Embedding", &models.embedding),
+        ("Enrichment", &models.enrichment),
+    ] {
+        if let Some(route) = route {
+            println!("  {role}: {} ({})", route.model, route.provider);
+        }
+    }
     for g in &state.generators {
         let mut marks = vec![];
         if g.is_default {
@@ -73,14 +78,6 @@ async fn main() -> Result<()> {
             g.name, g.protocol, g.model
         );
     }
-    println!(
-        "  Anthropic: {}",
-        if s.anthropic_key.is_some() {
-            "on"
-        } else {
-            "off"
-        }
-    );
     println!("  API key (admin, dev): {}", state.admin_key);
 
     axum::serve(listener, app)

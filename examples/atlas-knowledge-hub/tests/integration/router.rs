@@ -1,5 +1,5 @@
 use atlas::assemble_app_with_dist;
-use atlas::demo::OllamaProbe;
+use atlas::demo::ModelProbe;
 use atlas::samples::load_manifest;
 use axum::body::Body;
 use axum::Router;
@@ -12,9 +12,12 @@ use tower::ServiceExt;
 struct FakeProbe;
 
 #[async_trait::async_trait]
-impl OllamaProbe for FakeProbe {
-    async fn tags(&self) -> Result<Vec<String>, String> {
-        Ok(vec![])
+impl ModelProbe for FakeProbe {
+    async fn tags(
+        &self,
+        _route: &arcanum_engine::model_routing::ModelRoute,
+    ) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(vec![]))
     }
 }
 

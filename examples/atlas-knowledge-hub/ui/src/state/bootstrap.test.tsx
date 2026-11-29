@@ -9,8 +9,7 @@ const payload: Bootstrap = {
   orchestration_mode: 'ParallelFusion',
   generators: [{ name: 'local', protocol: 'openai_compatible', model: 'qwen2.5', is_default: true }],
   judge: 'local',
-  anthropic_enabled: false,
-  ollama_url: 'http://localhost:11434',
+  model_profile: null,
   mcp_port: 8081,
   features: { context: true, generate: true, verify: true, evidence: true, experiments: true, gc: false },
 }

@@ -401,7 +401,7 @@ rewrite_query_provider = "ollama-small"   # optional: route rewriting to a named
 
 `POST /api/v1/generate` (and the MCP `generate` tool) answers a question or summarizes a topic from your collection with a built-in LLM call. It runs Context, sends the rendered passages to a configured generator, and maps the inline `[P1]` markers in the answer back to passages, chunks, and document versions. Responses are plain JSON, or Server-Sent Events when `stream` is `true`.
 
-Generate needs the chunk registry (the same requirement as Context) and at least one generator in `[generate.generators]`. Without both the endpoint returns `503`. Arcanum does not retry generator calls.
+Generate needs the chunk registry (the same requirement as Context) and at least one generator in the active model profile. Without both the endpoint returns `503`. Arcanum does not retry generator calls.
 
 ### Request
 
@@ -492,9 +492,10 @@ data: {"status": "ok", "citations": [...], "unknown_refs": [], "stop_reason": "e
 
 ### Configuration
 
+Add generation and judge aliases to the active [model routing profile](DEVELOPMENT.md#model-routing). Keep service limits in `[generate]`.
+
 ```toml
 [generate]
-default_generator        = "smart"
 default_max_tokens       = 1024
 summarize_token_budget   = 8000
 history_max_messages     = 10
@@ -502,17 +503,7 @@ first_token_timeout_secs = 30
 total_timeout_secs       = 120
 no_context_answer        = "No relevant information was found in the collection."
 
-[generate.generators.smart]
-protocol          = "anthropic"            # anthropic | openai_compatible
-model             = "claude-sonnet-5-5"
-api_key_env       = "ANTHROPIC_API_KEY"    # name of the env var holding the key
-max_output_tokens = 4096
 
-[generate.generators.local]
-protocol          = "openai_compatible"
-base_url          = "http://localhost:11434/v1"
-model             = "llama3.1"
-max_output_tokens = 2048
 ```
 
 Engine build fails with a config error when generators exist but `default_generator` is unset or names no generator, or when a configured `api_key_env` variable is unset. `ArcanumEngineBuilder::generator(name, generator, max_output_tokens)` registers or replaces a generator in code. Metrics: `arcanum_generation_total{generator, mode, status}` (`ok`, `no_context`, `error`, `timeout`), `arcanum_generation_duration_seconds{generator}`, and `arcanum_generation_tokens_total{generator, kind}`.
@@ -523,7 +514,7 @@ Engine build fails with a config error when generators exist but `default_genera
 
 `POST /api/v1/verify` (and the MCP `verify` tool) checks an answer sentence by sentence against the passages it was generated from. Each sentence gets a verdict, and every supporting claim is tied to evidence in the stored source: a chunk, a document version, and a byte range. It works on answers from Generate and on answers from your own LLM, as long as you used Context's passages.
 
-Verify needs a judge, the name of a generator from `[generate.generators]` set as `[verify].judge`, and the chunk registry. Without both the endpoint returns `503` (`verification requires a configured judge and a chunk registry`). The judge shares that generator's HTTP client and circuit breaker, so Generate and Verify trip together when one upstream is down. Passage text is always re-read from the registry by `chunk_ids`; text you send is never trusted. Verification costs at least one extra LLM call per answer.
+Verify needs a judge, the name of a generator from the active profile’s generator map, and the chunk registry. Without both the endpoint returns `503` (`verification requires a configured judge and a chunk registry`). The judge shares that generator's HTTP client and circuit breaker, so Generate and Verify trip together when one upstream is down. Passage text is always re-read from the registry by `chunk_ids`; text you send is never trusted. Verification costs at least one extra LLM call per answer.
 
 ### Request
 
@@ -638,7 +629,6 @@ data: {"status": "ok", "verdict": "pass", ...}
 
 ```toml
 [verify]
-judge = "cheap"                 # a name from [generate.generators.*]; absent = Verify disabled
 max_answer_chars = 20000
 max_passages = 50
 max_judge_input_tokens = 24000
@@ -964,16 +954,7 @@ default_candidate_k  = 50
 rewrite_max_messages = 6
 
 [generate]
-default_generator = "smart"
 
-[generate.generators.smart]
-protocol          = "anthropic"
-model             = "claude-sonnet-5-5"
-api_key_env       = "ANTHROPIC_API_KEY"
-max_output_tokens = 4096
-
-[verify]
-judge = "cheap"   # a name from [generate.generators.*]; absent = Verify disabled
 
 [admin]
 portal_enabled                    = true

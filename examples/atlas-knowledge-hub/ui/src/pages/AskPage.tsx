@@ -91,7 +91,7 @@ export default function AskPage() {
           title="Generation is not available"
           message="This server needs a generator and a chunk registry to answer questions."
           action={<Link to="/search" className="inline-flex min-h-9 items-center text-sm font-medium text-accent underline">Search documents</Link>}
-          fix="ollama serve && ollama pull qwen2.5   # then restart Atlas"
+          fix="Check the configured model provider in Overview, then restart Atlas if its settings change."
         />
       ) : (
         <>

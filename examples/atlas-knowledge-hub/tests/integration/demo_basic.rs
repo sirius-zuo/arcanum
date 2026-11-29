@@ -1,4 +1,4 @@
-use atlas::demo::{demo_router, OllamaProbe};
+use atlas::demo::{demo_router, ModelProbe};
 use atlas::samples::load_manifest;
 use axum::body::Body;
 use axum::Router;
@@ -11,9 +11,12 @@ use tower::ServiceExt;
 struct FakeProbe(Result<Vec<String>, String>);
 
 #[async_trait::async_trait]
-impl OllamaProbe for FakeProbe {
-    async fn tags(&self) -> Result<Vec<String>, String> {
-        self.0.clone()
+impl ModelProbe for FakeProbe {
+    async fn tags(
+        &self,
+        _route: &arcanum_engine::model_routing::ModelRoute,
+    ) -> Option<Result<Vec<String>, String>> {
+        Some(self.0.clone())
     }
 }
 
@@ -127,7 +130,7 @@ async fn bootstrap_needs_no_auth_and_matches_contract() {
     assert_eq!(b["generators"][0]["name"], "local");
     assert_eq!(b["generators"][0]["is_default"], true);
     assert_eq!(b["judge"], "local");
-    assert_eq!(b["anthropic_enabled"], false);
+    assert!(b["model_profile"].is_null());
     assert_eq!(b["mcp_port"], 8081);
     assert_eq!(b["features"]["gc"], false);
     assert_eq!(b["features"]["experiments"], true);
@@ -147,41 +150,37 @@ async fn health_requires_key() {
 }
 
 #[tokio::test]
-async fn health_reports_missing_model_with_fix() {
-    let (r, _d) = app(tags(&["nomic-embed-text:latest"])).await;
-    let k = key(&r).await;
-    let (_, h) = get(&r, "/demo/health", Some(&k)).await;
-    let chat = check(&h, "chat_model");
-    assert_eq!(chat["ok"], false);
-    assert!(chat["fix"]
-        .as_str()
-        .unwrap()
-        .contains("ollama pull qwen2.5"));
-    assert_eq!(check(&h, "embed_model")["ok"], true);
-    assert_eq!(h["ready"], false);
-}
+async fn health_reports_models_from_active_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = atlas::Settings::for_tests(dir.path().join("data"));
+    let state = Arc::new(
+        atlas::build_state_in(Path::new("."), settings, |builder| {
+            builder.model_profile("ollama")
+        })
+        .await
+        .unwrap(),
+    );
+    let manifest = Arc::new(load_manifest(Path::new("samples")).unwrap());
+    let r = demo_router(
+        state.clone(),
+        manifest.clone(),
+        Arc::new(FakeProbe(tags(&["nomic-embed-text:latest"]))),
+    );
+    let (_, health) = get(&r, "/demo/health", Some(&state.admin_key)).await;
+    assert_eq!(health["ready"], false);
+    assert_eq!(check(&health, "embed_model")["ok"], true);
+    assert_eq!(check(&health, "judge_model")["fix"], "ollama pull qwen2.5");
 
-#[tokio::test]
-async fn health_ready_when_models_present() {
-    let (r, _d) = app(tags(&["nomic-embed-text:latest", "qwen2.5:latest"])).await;
-    let k = key(&r).await;
-    let (_, h) = get(&r, "/demo/health", Some(&k)).await;
-    assert_eq!(h["ready"], true, "{h}");
-    assert_eq!(h["checks"].as_array().unwrap().len(), 11);
-    assert!(check(&h, "ollama")["fix"].is_null());
-}
-
-#[tokio::test]
-async fn health_when_ollama_down() {
-    let (r, _d) = app(Err("connection refused".into())).await;
-    let k = key(&r).await;
-    let (_, h) = get(&r, "/demo/health", Some(&k)).await;
-    let o = check(&h, "ollama");
-    assert_eq!(o["ok"], false);
-    assert!(o["fix"].as_str().unwrap().contains("ollama serve"));
-    assert_eq!(check(&h, "embed_model")["ok"], false);
-    assert_eq!(check(&h, "chat_model")["ok"], false);
-    assert_eq!(h["ready"], false);
+    let r = demo_router(
+        state.clone(),
+        manifest,
+        Arc::new(FakeProbe(tags(&[
+            "nomic-embed-text:latest",
+            "qwen2.5:latest",
+        ]))),
+    );
+    let (_, health) = get(&r, "/demo/health", Some(&state.admin_key)).await;
+    assert_eq!(health["ready"], true, "{health}");
 }
 
 #[tokio::test]

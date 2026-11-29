@@ -2,13 +2,11 @@
 
 pub mod demo;
 pub mod engine_setup;
-pub mod ollama_generator;
-pub mod ollama_shim;
 pub mod samples;
 pub mod settings;
 pub mod state;
 
-pub use engine_setup::{build_state, build_state_in, ModelDeps};
+pub use engine_setup::{build_state, build_state_in};
 pub use settings::Settings;
 pub use state::AtlasState;
 
@@ -35,7 +33,7 @@ const API_PREFIXES: [&str; 4] = ["/api/", "/demo/", "/evidence/", "/ws/"];
 pub fn assemble_app(
     state: Arc<AtlasState>,
     manifest: Arc<samples::Manifest>,
-    probe: Arc<dyn demo::OllamaProbe>,
+    probe: Arc<dyn demo::ModelProbe>,
 ) -> Router {
     let dist = PathBuf::from(UI_DIST);
     assemble_app_with_dist(state, manifest, probe, dist.is_dir().then_some(dist))
@@ -45,7 +43,7 @@ pub fn assemble_app(
 pub fn assemble_app_with_dist(
     state: Arc<AtlasState>,
     manifest: Arc<samples::Manifest>,
-    probe: Arc<dyn demo::OllamaProbe>,
+    probe: Arc<dyn demo::ModelProbe>,
     dist: Option<PathBuf>,
 ) -> Router {
     // The engine already holds the config loaded from config.toml plus Atlas's overrides.
