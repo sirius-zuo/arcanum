@@ -30,7 +30,7 @@ interface AskFormProps {
   /** Set when the server refused verification; disables the toggle and explains why. */
   verifyDisabledReason?: string | null
   /** A turn failed: put its question back (when the box is empty) so the user can retry. */
-  restore?: { key: number; text: string } | null
+  restore?: { key: number | string; text: string } | null
   focusQuestion?: boolean
   showExamples?: boolean
 }
