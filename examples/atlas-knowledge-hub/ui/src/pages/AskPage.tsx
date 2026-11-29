@@ -10,7 +10,7 @@ import { TurnCard } from '../components/TurnCard'
 import type { TurnMeta } from '../components/TurnCard'
 import { routeMeta } from '../routes'
 import { useAsk, verifyUnavailableMessage } from '../state/ask'
-import type { AskState } from '../state/ask'
+import { saveAnswer } from '../state/askHistory'
 import { useBootstrap } from '../state/bootstrap'
 import { useTourSignal } from '../state/tour'
 
@@ -19,25 +19,22 @@ const meta = routeMeta('/ask')
 const HOW_ARCANUM = ['POST /api/v1/generate']
 const HOW_DEMO: string[] = []
 
-interface PastTurn {
-  id: number
-  meta: TurnMeta
-  state: AskState
-}
-
 export default function AskPage() {
   const { data: boot } = useBootstrap()
   const location = useLocation()
   const ask = useAsk()
   const signal = useTourSignal()
-  const [past, setPast] = useState<PastTurn[]>([])
-  const [current, setCurrent] = useState<{ id: number; meta: TurnMeta } | null>(null)
+  const [current, setCurrent] = useState<{ id: string; collection: string; meta: TurnMeta } | null>(null)
   const [verifyBlocked, setVerifyBlocked] = useState<string | null>(null)
-  const nextId = useRef(1)
   const latest = useRef<HTMLDivElement>(null)
-  const announced = useRef(0)
+  const announced = useRef<string>()
 
   const busy = ask.state.phase === 'streaming'
+
+  useEffect(() => {
+    if (!current || busy || (!ask.state.answer && !ask.state.outcome)) return
+    saveAnswer(current.collection, { id: current.id, meta: current.meta, state: ask.state })
+  }, [current, busy, ask.state])
 
   useEffect(() => {
     if (!current || !current.meta.verify) return
@@ -65,7 +62,6 @@ export default function AskPage() {
   if (!boot) return null
 
   const submit = (v: AskSubmit) => {
-    if (current) setPast((p) => [...p, { ...current, state: ask.state }])
     const req: GenerateRequest = {
       collection_id: boot.collection,
       mode: v.mode,
@@ -73,7 +69,8 @@ export default function AskPage() {
       generator: v.generator,
       verify: v.verify || undefined,
     }
-    setCurrent({ id: nextId.current++, meta: { question: v.question, mode: v.mode, generator: v.generator, verify: v.verify } })
+    const id = `${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`
+    setCurrent({ id, collection: boot.collection, meta: v })
     ask.start(req)
   }
 
@@ -83,7 +80,10 @@ export default function AskPage() {
     <>
       <PageHeader
         title={meta.label}
-        actions={<HowItWorks arcanum={HOW_ARCANUM} demo={HOW_DEMO} />}
+        actions={<>
+          <Link to="/ask/history" className="inline-flex min-h-9 items-center text-sm font-medium text-accent underline">Q&amp;A History</Link>
+          <HowItWorks arcanum={HOW_ARCANUM} demo={HOW_DEMO} />
+        </>}
       />
 
       {generateOff ? (
@@ -96,12 +96,8 @@ export default function AskPage() {
       ) : (
         <>
           {current && (
-            <div className="mb-6 space-y-8">
-              {[...past, { ...current, state: ask.state }].map((turn) => (
-                <div key={turn.id} ref={turn.id === current.id ? latest : undefined} className="scroll-mt-24">
-                  <TurnCard meta={turn.meta} state={turn.state} />
-                </div>
-              ))}
+            <div ref={latest} className="mb-6 scroll-mt-24">
+              <TurnCard key={current.id} meta={current.meta} state={ask.state} />
             </div>
           )}
           <div className="max-w-3xl">

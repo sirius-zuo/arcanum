@@ -5,6 +5,7 @@ import LibraryPage from './pages/LibraryPage'
 import SearchPage from './pages/SearchPage'
 import ContextPage from './pages/ContextPage'
 import AskPage from './pages/AskPage'
+import AskHistoryPage from './pages/AskHistoryPage'
 import VerifyPage from './pages/VerifyPage'
 import EvidencePage from './pages/EvidencePage'
 import GraphPage from './pages/GraphPage'
@@ -22,6 +23,8 @@ export const router = createBrowserRouter([
       { path: 'search', element: <SearchPage /> },
       { path: 'context', element: <ContextPage /> },
       { path: 'ask', element: <AskPage /> },
+      { path: 'ask/history', element: <AskHistoryPage /> },
+      { path: 'ask/history/:id', element: <AskHistoryPage /> },
       { path: 'verify', element: <VerifyPage /> },
       { path: 'evidence', element: <EvidencePage /> },
       { path: 'graph', element: <GraphPage /> },
