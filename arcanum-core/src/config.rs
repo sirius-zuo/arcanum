@@ -326,6 +326,8 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ArcanumConfig {
     #[serde(default)]
+    pub model_routing: Option<crate::model_routing::ModelRoutingConfig>,
+    #[serde(default)]
     pub global: GlobalConfig,
     #[serde(default)]
     pub ingestion: IngestionConfig,
