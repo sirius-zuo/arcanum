@@ -710,6 +710,8 @@ Shadow writes are best-effort: a shadow write failure never fails the primary in
 
 ## Getting Started
 
+Start with the [custom application tutorial](CUSTOM_APPLICATION.md) to build a Rust service that ingests and searches your own runbooks.
+
 ```rust
 use arcanum_engine::ArcanumEngine;
 use arcanum_core::config::ArcanumConfig;

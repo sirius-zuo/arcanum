@@ -1,0 +1,3 @@
+/.local/
+/data/
+!/Cargo.lock

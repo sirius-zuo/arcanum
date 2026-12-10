@@ -1,0 +1,17 @@
+[package]
+name = "runbook-search"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+arcanum-core = { path = "../../arcanum-core" }
+arcanum-engine = { path = "../../arcanum-engine" }
+arcanum-ingestion = { path = "../../arcanum-ingestion" }
+arcanum-server = { path = "../../arcanum-server" }
+arcanum-vector = { path = "../../arcanum-vector" }

@@ -2,6 +2,8 @@
 
 A practical guide to assembling a production-grade RAG system from Arcanum's primitives. It walks through every decision point (backend selection, chunking configuration, retrieval strategy, grounded generation and verification, experiment workflow, and operations) in the order you encounter them when building a real system. For the API reference of each endpoint, see [README.md](README.md); for the internals of each subsystem, see [wiki/](wiki/README.md).
 
+For a runnable first application, follow [Build a runbook search application with Arcanum](CUSTOM_APPLICATION.md). It includes a complete Rust host, a custom Markdown preprocessor, and a client that uploads and searches a runbook.
+
 ---
 
 ## 1. Workspace Setup
