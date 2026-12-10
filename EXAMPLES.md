@@ -5,6 +5,8 @@
 
 Six real-world scenarios for small and midsize companies (plus the Atlas all-capabilities showcase, see below) covering every combination of ingestion strategy (Standard, Full) and retrieval orchestration mode (Static, QueryClassified, ParallelFusion).
 
+For the standalone tutorial application, run the [Runbook Search example](examples/runbook-search/README.md). It includes a sample document and a command-line search client.
+
 ---
 
 ## How to read these examples
